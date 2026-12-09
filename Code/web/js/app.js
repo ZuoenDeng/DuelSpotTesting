@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -489,8 +489,8 @@ class AppController {
     if (!device) return false;
     this.#transport.removeDevice(device.slaveId);
     this.#appendLog('info', null, `[调试] 模拟 ${device.short} 失联`);
-    this.#handleFailure(key, new Error('模拟失联'));
-    this.#handleFailure(key, new Error('模拟失联'));
+    // 触发到「掉线」阈值（当前为连续 3 次失败）
+    for (let i = 0; i < 3; i += 1) this.#handleFailure(key, new Error('模拟失联'));
     return true;
   }
 
@@ -994,7 +994,7 @@ class AppController {
     const now = Date.now();
     if (state === 'offline' && now < this.#skipUntil.weight) return;
     try {
-      const weight = await this.#weight.readWeight({ timeoutMs: 200, retries: 0 });
+      const weight = await this.#weight.readWeight({ timeoutMs: 400, retries: 1 });
       this.#failures.weight = 0;
       this.#setDeviceStatus('weight', { state: 'online', detail: weight.text, error: '', at: now });
       this.#store.patch({ extras: { ...this.#store.get().extras, weight, weightError: null } });
@@ -1009,7 +1009,7 @@ class AppController {
     const now = Date.now();
     if (state === 'offline' && now < this.#skipUntil.resistance) return;
     try {
-      const snapshot = await this.#resistance.readChannels({ timeoutMs: 200, retries: 0 });
+      const snapshot = await this.#resistance.readChannels({ timeoutMs: 400, retries: 1 });
       this.#failures.resistance = 0;
       this.#setDeviceStatus('resistance', {
         state: 'online',
@@ -1026,7 +1026,8 @@ class AppController {
   #handleFailure(key, err) {
     this.#failures[key] += 1;
     const error = describeCommError(err);
-    if (this.#failures[key] < 2) return;
+    if (this.#failures[key] === 1) this.#appendLog('info', null, `${FIXED_DEVICES[key].short} 通信失败 1 次：${error}`);
+    if (this.#failures[key] < 3) return;
 
     const wasOnline = this.#store.get().deviceStatus?.[key]?.state === 'online';
     this.#setDeviceStatus(key, { state: 'offline', detail: '', error, at: Date.now() });
@@ -1093,6 +1094,7 @@ class AppController {
     master.bus.on('retry', ({ attempt, reason }) => this.#appendLog('info', null, `第 ${attempt} 次重试（${reason ?? '原因未知'}）`));
     master.bus.on('bad-frame', ({ bytes }) => this.#appendLog('err', bytes, '收到 CRC 校验错误的帧'));
     master.bus.on('unsolicited', ({ bytes }) => this.#appendLog('info', bytes, '收到未请求的数据（已忽略）'));
+    master.bus.on('discarded', ({ bytes }) => this.#appendLog('info', bytes, '超时后收到迟到数据（已丢弃，避免污染下一帧）'));
   }
 
   #appendLog(dir, bytes, note) {

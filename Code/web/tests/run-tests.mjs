@@ -637,6 +637,49 @@ await test('帧间隔：相邻两帧之间至少留出 interFrameGapMs', async (
   }
 });
 
+await test('超时后迟到的应答被丢弃，不污染下一帧', async () => {
+  const { SerialTransportBase } = await import('../js/transport/transport.js');
+  const { withCrc } = await import('../js/core/modbus/crc16.js');
+
+  class LateTransport extends SerialTransportBase {
+    #open = false;
+    constructor(delayMs) {
+      super();
+      this.delayMs = delayMs;
+    }
+    get isOpen() { return this.#open; }
+    get info() { return { kind: 'fake', label: '迟到应答' }; }
+    async open() { this.#open = true; }
+    async close() { this.#open = false; }
+    async write() {
+      setTimeout(() => {
+        this.emitData(withCrc(new Uint8Array([3, 0x03, 0x02, 0x00, 0x11])));
+      }, this.delayMs);
+    }
+  }
+
+  const transport = new LateTransport(120);
+  const master = new ModbusMaster(transport, { timeoutMs: 60, retries: 0, interFrameGapMs: 5 });
+  master.attach();
+  await transport.open({ baudRate: 9600 });
+  try {
+    let threw = false;
+    try {
+      await master.readHoldingRegisters(3, 0x0b07, 1);
+    } catch {
+      threw = true;
+    }
+    assert(threw, '第一次请求应超时');
+    await sleep(220);
+    const stats = master.stats;
+    assert(stats.discarded >= 1, `迟到帧应被丢弃，discarded=${stats.discarded}`);
+    assertEqual(stats.responses, 0);
+  } finally {
+    await transport.close();
+    master.detach();
+  }
+});
+
 console.log('CL257R / 电阻模块 核心自测');
 console.log(results.join('\n'));
 console.log(`\n共 ${results.length} 项，失败 ${failures} 项`);

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Modbus RTU 主站（半双工事务模型）。
  *
  * 职责：
@@ -44,6 +44,7 @@ export class ModbusMaster {
   #timeoutMs;
   #retries;
   #interFrameGapMs;
+  #drainUntil = 0;
   #queueTail = Promise.resolve();
   #pending = null;
   #unsubscribers = [];
@@ -55,6 +56,7 @@ export class ModbusMaster {
     exceptions: 0,
     retries: 0,
     unsolicited: 0,
+    discarded: 0,
     lastRttMs: null,
     lastError: null,
   };
@@ -106,7 +108,7 @@ export class ModbusMaster {
   resetStats() {
     this.#stats = {
       requests: 0, responses: 0, timeouts: 0, crcErrors: 0, exceptions: 0,
-      retries: 0, unsolicited: 0, lastRttMs: null, lastError: null,
+      retries: 0, unsolicited: 0, discarded: 0, lastRttMs: null, lastError: null,
     };
   }
 
@@ -225,11 +227,24 @@ export class ModbusMaster {
     ctx.settled = true;
     clearTimeout(ctx.timer);
     if (this.#pending === ctx) this.#pending = null;
-    if (error) ctx.reject(error);
-    else ctx.resolve(result);
+    if (error) {
+      // 超时后很可能有迟到的应答帧：丢弃一小段时间内的输入，避免污染下一帧
+      if (error instanceof ModbusTimeoutError) {
+        this.#drainUntil = nowMs() + Math.max(80, this.#interFrameGapMs * 4);
+      }
+      ctx.reject(error);
+    } else {
+      ctx.resolve(result);
+    }
   }
 
   #handleData(chunk) {
+    // 超时后的静默窗口：丢掉迟到的字节
+    if (nowMs() < this.#drainUntil) {
+      this.#stats.discarded += 1;
+      this.#bus.emit('discarded', { bytes: chunk });
+      return;
+    }
     if (!this.#pending) {
       this.#stats.unsolicited += 1;
       this.#bus.emit('unsolicited', { bytes: chunk });
