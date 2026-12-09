@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双点毛细管压接及电阻检测工装</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div id="viewport">
+  <main id="app" data-canvas-root>
+
+    <!-- ===== 顶部标题栏 ===== -->
+    <header class="topbar">
+      <div class="title-wrap">
+        <div class="title-bar"></div>
+        <h1>双点毛细管压接及电阻检测工装</h1>
+      </div>
+      <div class="meta">
+        <button class="comm-chip" id="btnComm" type="button" title="点击打开 RS-485 通信面板">
+          <span class="dot" id="commDot"></span>
+          <span id="commText">RS-485 未连接</span>
+        </button>
+        <div class="meta-item">流水号 <span class="val seq" id="metaSeq">003</span></div>
+        <div class="meta-item">系统时间 <span class="val" id="metaTime">--:--:--</span></div>
+      </div>
+    </header>
+
+    <div class="main">
+      <!-- ===== 左栏：测试条件设置 + 操作 ===== -->
+      <section class="col">
+        <div class="card">
+          <div class="card-title">行程设置 <span class="tag" id="travelTag">步进 0.1 mm / 次</span></div>
+          <div class="ctrl-row">
+            <button class="btn btn-side" id="btnZero" type="button">归零</button>
+            <div class="num-box"><span class="num" id="travelVal">00.00</span><span class="unit">mm</span></div>
+            <button class="btn btn-side" id="btnTravel" type="button">进量</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">受力设置 <span class="tag">上 / 下箭头调整受力值</span></div>
+          <div class="ctrl-row">
+            <button class="btn btn-vert" id="btnForceUp" type="button" aria-label="增加受力">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 5l7 9H5z" fill="#1F6FEB"></path></svg>
+            </button>
+            <div class="num-box"><span class="num" id="forceVal">0.000</span><span class="unit">kg</span></div>
+            <button class="btn btn-vert" id="btnForceDown" type="button" aria-label="减小受力">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 19l-7-9h14z" fill="#1F6FEB"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">保持时间 <span class="tag">步进 0.1 秒 / 次</span></div>
+          <div class="ctrl-row">
+            <button class="btn btn-side" id="btnHoldAdd" type="button">加</button>
+            <div class="num-box"><span class="num" id="holdVal">0.0</span><span class="unit">秒</span></div>
+            <button class="btn btn-side" id="btnHoldSub" type="button">减</button>
+          </div>
+        </div>
+
+        <div class="card op-card">
+          <div class="card-title">操作</div>
+          <div class="op-grid">
+            <div class="op-left">
+              <button class="btn btn-ghost" id="btnSave" type="button">保存条件</button>
+              <button class="btn btn-ghost" id="btnBrowse" type="button">浏览数据</button>
+            </div>
+            <button class="btn btn-start" id="btnStart" type="button">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 19l-7-9h14z" fill="#FFFFFF"></path></svg>
+              开始测试
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 中栏：电机调节 + 实时检测数据 ===== -->
+      <section class="col">
+        <div class="card motor-card">
+          <div class="motor-btns">
+            <button class="btn btn-motor" id="btnMotorUp" type="button">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 5l7 9H5z" fill="#1F6FEB"></path></svg>
+              上升
+            </button>
+            <button class="btn btn-motor" id="btnMotorDown" type="button">
+              下降
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 19l-7-9h14z" fill="#1F6FEB"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="card data-card">
+          <div class="data-label">测力值</div>
+          <div class="data-box"><span class="data-num" id="forceLive">0.000</span><span class="data-unit">kg</span></div>
+        </div>
+
+        <div class="card data-card">
+          <div class="data-label">电阻值</div>
+          <div class="data-box"><span class="data-num" id="resLive">000.0</span><span class="data-unit">Ω</span></div>
+        </div>
+
+        <div class="card status-card">
+          <div class="card-title">运行状态</div>
+          <div class="status-line">
+            <span class="status-pill" id="statusPill">待机</span>
+            <span class="status-desc" id="statusDesc">设置测试条件后，点击「开始测试」；保持时间到后自动复位并保存数据。</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 右栏：测试数据记录 ===== -->
+      <section class="col">
+        <div class="card record-card">
+          <div class="record-head">
+            <div class="card-title" style="margin-bottom:0;">测试数据记录</div>
+            <div class="hint">含测试条件、测试时间、压力与电阻值；可经 U 盘 COPY 导出</div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <colgroup>
+                <col style="width:13%"><col style="width:21%"><col style="width:13%">
+                <col style="width:15%"><col style="width:12%"><col style="width:14%"><col style="width:12%">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>流水号</th><th>时间</th><th>行程<span class="th-unit">mm</span></th>
+                  <th>受力<span class="th-unit">kg</span></th><th>保持<span class="th-unit">s</span></th>
+                  <th>压力<span class="th-unit">kg</span></th><th>电阻<span class="th-unit">Ω</span></th>
+                </tr>
+              </thead>
+              <tbody id="recordBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===== 通信抽屉：连接 / 监控 / 日志 / 参数 ===== -->
+    <div class="drawer-mask" id="drawerMask" hidden></div>
+    <aside class="drawer" id="drawer" hidden>
+      <div class="drawer-head">
+        <div class="drawer-title">
+          <span>RS-485 通信</span>
+          <span class="drawer-sub" id="drawerSub">CL257R-ABZ · Modbus RTU</span>
+        </div>
+        <button class="icon-btn" id="drawerClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <nav class="tabs" id="drawerTabs">
+        <button class="tab active" data-tab="connection" type="button">设备</button>
+        <button class="tab" data-tab="monitor" type="button">监控</button>
+        <button class="tab" data-tab="log" type="button">日志</button>
+      </nav>
+      <div class="tab-panes">
+        <section class="pane active" data-pane="connection" id="paneConnection"></section>
+        <section class="pane" data-pane="monitor" id="paneMonitor"></section>
+        <section class="pane" data-pane="log" id="paneLog"></section>
+      </div>
+    </aside>
+
+    <div class="toast" id="toast"></div>
+  </main>
+</div>
+
+<script type="module" src="js/app.js"></script>
+<noscript><p style="padding:20px">本页面需要启用 JavaScript。</p></noscript>
+</body>
+</html>

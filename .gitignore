@@ -1,0 +1,20 @@
+# 依赖/构建产物（不入库）
+node_modules/
+**/node_modules/
+.gradle/
+**/build/
+*.iml
+.idea/
+local.properties
+
+# 临时调试与本地工具（含大文件，留在本地）
+.tmp/
+.dsh/
+
+# 厂家原始资料（约 330 MB：手册、调试软件、驱动；本地保留，见 Doc/设备资料索引.md）
+Doc/参考资料/
+
+# 日志与系统文件
+*.log
+Thumbs.db
+desktop.ini

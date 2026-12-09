@@ -1,0 +1,234 @@
+package com.duelspot.stepper.driver.cl257r
+
+import com.duelspot.stepper.core.modbus.ModbusCrcException
+import com.duelspot.stepper.core.modbus.ModbusMaster
+import com.duelspot.stepper.core.modbus.ModbusSlaveException
+import com.duelspot.stepper.core.modbus.ModbusTimeoutException
+import com.duelspot.stepper.core.modbus.TransportException
+
+/** 通信错误 -> 面向现场操作者的中文提示 */
+object CommErrors {
+
+    fun describe(error: Throwable): String = when (error) {
+        is ModbusTimeoutException ->
+            "从站无应答：请检查 A/B 接线、站号拨码、波特率与校验设置，以及驱动器是否上电"
+
+        is ModbusCrcException ->
+            "CRC 校验失败：干扰或波特率/校验不匹配，可尝试降低波特率或检查屏蔽地"
+
+        is ModbusSlaveException -> "从站返回异常：${error.message}"
+
+        is TransportException -> error.message ?: "串口错误"
+
+        else -> error.message ?: error::class.simpleName ?: "未知错误"
+    }
+}
+
+/**
+ * 一次监控快照：3 次批量读，尽量少占总线。
+ */
+data class MonitorSnapshot(
+    val at: Long,
+    val elapsedMs: Long,
+    val di: Int,
+    val doBits: Int,
+    val busVoltage: Double,
+    val status: DriverStatus,
+    val errorCode: Int,
+    val errorText: String,
+    val givenPosition: Int,
+    val feedbackPosition: Int,
+    val encoderPosition: Int,
+    val positionError: Int,
+    val speedCommand: Int,
+    val speedCommandPulse: Int,
+    val speedFeedback: Int,
+    val speedFeedbackPulse: Int,
+    val positionMm: Double,
+)
+
+data class DeviceInfo(
+    val pulsesPerRev: Int,
+    val encoderLines: Int,
+    val encoderType: Int,
+    val paritySetting: Int,
+    val controlAlgorithm: Int,
+    val ratedCurrent: Int,
+    val busVoltage: Double,
+    val status: DriverStatus,
+)
+
+data class ParamReadResult(
+    val code: String,
+    val address: Int,
+    val width: ParamWidth,
+    val value: Int,
+    val name: String,
+    val unit: String,
+    val access: ParamAccess,
+) {
+    val addressText: String get() = Cl257rParamCatalog.formatAddress(address)
+}
+
+data class ScanHit(
+    val slaveId: Int,
+    val status: DriverStatus,
+)
+
+data class ScanProgress(
+    val currentSlaveId: Int,
+    val done: Int,
+    val total: Int,
+)
+
+/**
+ * CL257R-ABZ 设备驱动。
+ * 只依赖 ModbusMaster，不关心底层是安卓原生串口、USB 串口还是模拟设备。
+ */
+class Cl257rDriver(
+    private val master: ModbusMaster,
+    var slaveId: Int = 1,
+    var wordOrder: WordOrder = WordOrder.LOW_FIRST,
+    var pulsesPerRev: Int = 1000,
+    var leadMm: Double = 4.0,
+) {
+
+    suspend fun readRegisters(
+        startAddress: Int,
+        quantity: Int,
+        timeoutMs: Long? = null,
+        retries: Int? = null,
+    ): IntArray = master.readHoldingRegisters(slaveId, startAddress, quantity, timeoutMs, retries)
+
+    suspend fun readU16(address: Int, timeoutMs: Long? = null, retries: Int? = null): Int =
+        readRegisters(address, 1, timeoutMs, retries)[0]
+
+    suspend fun readI32(address: Int, timeoutMs: Long? = null, retries: Int? = null): Int {
+        val values = readRegisters(address, 2, timeoutMs, retries)
+        return Cl257rCodec.joinInt32(values[0], values[1], wordOrder)
+    }
+
+    /** 写单个 16 位寄存器（第二步运动控制使用） */
+    suspend fun writeU16(address: Int, value: Int, timeoutMs: Long? = null, retries: Int? = null): Pair<Int, Int> =
+        master.writeSingleRegister(slaveId, address, value and 0xFFFF, timeoutMs, retries)
+
+    suspend fun writeI32(address: Int, value: Int, timeoutMs: Long? = null, retries: Int? = null) {
+        val (first, second) = Cl257rCodec.splitInt32(value, wordOrder)
+        writeU16(address, first, timeoutMs, retries)
+        writeU16(address + 1, second, timeoutMs, retries)
+    }
+
+    /** 最小连通性探测：读状态字 */
+    suspend fun probe(): DriverStatus = readStatus()
+
+    suspend fun readStatus(timeoutMs: Long? = null, retries: Int? = null): DriverStatus =
+        Cl257rCodec.decodeStatus(readU16(Cl257rRegisters.STATUS_WORD, timeoutMs, retries))
+
+    /** 读一次完整监控快照 */
+    suspend fun readMonitor(): MonitorSnapshot {
+        val startedAt = System.currentTimeMillis()
+
+        // 0x0B04..0x0B08：DI / DO / 母线电压 / 状态字 / 错误码
+        val blockA = readRegisters(Cl257rRegisters.DI_STATUS, 5)
+        // 0x0B10..0x0B19：给定位置 / 反馈位置 / 编码器位置 / 位置误差（各 32 位）
+        val blockB = readRegisters(Cl257rRegisters.GIVEN_POSITION, 10)
+        // 0x0B20..0x0B25：速度指令 / 速度指令(pulse) / 速度反馈 / 速度反馈(pulse)
+        val blockC = readRegisters(Cl257rRegisters.SPEED_COMMAND, 6)
+
+        val given = Cl257rCodec.joinInt32(blockB[0], blockB[1], wordOrder)
+        val feedback = Cl257rCodec.joinInt32(blockB[2], blockB[3], wordOrder)
+        val encoder = Cl257rCodec.joinInt32(blockB[4], blockB[5], wordOrder)
+        val positionError = Cl257rCodec.joinInt32(blockB[8], blockB[9], wordOrder)
+        val errorCode = blockA[4]
+
+        return MonitorSnapshot(
+            at = System.currentTimeMillis(),
+            elapsedMs = System.currentTimeMillis() - startedAt,
+            di = blockA[0],
+            doBits = blockA[1],
+            busVoltage = blockA[2] / 10.0,
+            status = Cl257rCodec.decodeStatus(blockA[3]),
+            errorCode = errorCode,
+            errorText = Cl257rCodec.errorText(errorCode),
+            givenPosition = given,
+            feedbackPosition = feedback,
+            encoderPosition = encoder,
+            positionError = positionError,
+            speedCommand = blockC[0],
+            speedCommandPulse = Cl257rCodec.joinInt32(blockC[1], blockC[2], wordOrder),
+            speedFeedback = blockC[3],
+            speedFeedbackPulse = Cl257rCodec.joinInt32(blockC[4], blockC[5], wordOrder),
+            positionMm = Cl257rCodec.countsToMillimeters(feedback, pulsesPerRev, leadMm),
+        )
+    }
+
+    /** 读设备关键信息（自检面板） */
+    suspend fun readDeviceInfo(): DeviceInfo {
+        val pulsesPerRev = readU16(Cl257rRegisters.PULSES_PER_REV)
+        val encoderLines = readU16(Cl257rRegisters.ENCODER_LINES)
+        val encoderType = readU16(Cl257rRegisters.ENCODER_TYPE)
+        val paritySetting = readU16(Cl257rRegisters.MODBUS_PARITY)
+        val controlAlgorithm = readU16(Cl257rRegisters.CONTROL_ALGORITHM)
+        val ratedCurrent = readU16(Cl257rRegisters.RATED_CURRENT)
+        val busVoltage = readU16(Cl257rRegisters.BUS_VOLTAGE) / 10.0
+        val status = readStatus()
+        return DeviceInfo(
+            pulsesPerRev = pulsesPerRev,
+            encoderLines = encoderLines,
+            encoderType = encoderType,
+            paritySetting = paritySetting,
+            controlAlgorithm = controlAlgorithm,
+            ratedCurrent = ratedCurrent,
+            busVoltage = busVoltage,
+            status = status,
+        )
+    }
+
+    /** 按参数号读取：先查目录，再按地址兜底 */
+    suspend fun readParam(input: String): ParamReadResult {
+        val def = Cl257rParamCatalog.resolve(input)
+            ?: throw IllegalArgumentException("无法识别的参数号：$input")
+        val value = when (def.width) {
+            ParamWidth.BIT32 -> readI32(def.address)
+            ParamWidth.BIT16 -> readU16(def.address)
+        }
+        return ParamReadResult(
+            code = def.code,
+            address = def.address,
+            width = def.width,
+            value = value,
+            name = def.name,
+            unit = def.unit,
+            access = def.access,
+        )
+    }
+
+    /**
+     * 扫描从站地址：站号不符的从站不应答，逐个探测即可。
+     */
+    suspend fun scanSlaves(
+        from: Int = 1,
+        to: Int = 31,
+        timeoutMs: Long = 60,
+        onProgress: (ScanProgress) -> Unit = {},
+        shouldStop: () -> Boolean = { false },
+    ): List<ScanHit> {
+        val hits = mutableListOf<ScanHit>()
+        val total = to - from + 1
+        for (id in from..to) {
+            if (shouldStop()) break
+            onProgress(ScanProgress(id, id - from, total))
+            val previous = slaveId
+            slaveId = id
+            try {
+                hits += ScanHit(id, readStatus(timeoutMs = timeoutMs, retries = 0))
+            } catch (_: Exception) {
+                // 无应答属于正常现象，继续下一站号
+            } finally {
+                slaveId = previous
+            }
+        }
+        onProgress(ScanProgress(to, total, total))
+        return hits
+    }
+}
