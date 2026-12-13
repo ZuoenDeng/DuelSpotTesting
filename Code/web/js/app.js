@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 19:00 · 加减统一';
+const APP_BUILD = '2026-12-13 19:10 · 数字统一';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -185,6 +185,7 @@ class AppController {
       adjustForce: (delta) => this.adjustForce(delta),
       zeroForce: () => this.setForceValue(0),
       adjustHold: (delta) => this.adjustHold(delta),
+      zeroHold: () => this.setHoldValue(0),
       saveConditions: () => this.saveConditions(),
       browseRecords: () => this.browseRecords(),
       // 运动控制
@@ -640,6 +641,12 @@ class AppController {
     this.#persist();
   }
 
+  /** 直接设定保持时间（0~99.9 s，0.1 步进） */
+  setHoldValue(value) {
+    const holdSec = Math.max(0, Math.min(99.9, Math.round((Number(value) || 0) * 10) / 10));
+    this.#store.patch({ process: { ...this.#store.get().process, holdSec } });
+    this.#persist();
+  }
   adjustHold(delta) {
     const process = this.#store.get().process;
     const holdSec = Math.max(0, Math.min(99.9, Math.round((process.holdSec + delta) * 10) / 10));

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -73,6 +73,7 @@ export class MainView {
     // ---- 保持时间 ----
     $('#btnHoldAdd')?.addEventListener('click', () => actions()?.adjustHold(0.1));
     $('#btnHoldSub')?.addEventListener('click', () => actions()?.adjustHold(-0.1));
+    $('#btnHoldZero')?.addEventListener('click', () => actions()?.zeroHold());
 
     // ---- 操作区 ----
     $('#btnSave')?.addEventListener('click', () => actions()?.saveConditions());
