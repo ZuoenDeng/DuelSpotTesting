@@ -74,6 +74,12 @@ export class MainView {
     $('#btnSave')?.addEventListener('click', () => actions()?.saveConditions());
     $('#btnBrowse')?.addEventListener('click', () => actions()?.browseRecords());
     $('#btnStart')?.addEventListener('click', () => actions()?.startTest());
+
+    // 急停：任何时候都可点，二次确认后下发控制字 Bit6
+    $('#btnEStop')?.addEventListener('click', () => {
+      if (!window.confirm('确认急停？将立即发送急停指令（控制字 Bit6）')) return;
+      actions()?.emergencyStop();
+    });
   }
 
   /** 通信状态（顶部胶囊） */

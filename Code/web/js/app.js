@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -28,6 +28,7 @@ import { Cl257rDriver, describeCommError } from './driver/cl257r-driver.js';
 import { ResistanceModuleDriver } from './driver/resistance-driver.js';
 import { Y201Driver } from './driver/y201-driver.js';
 import { STATUS_BIT_LABELS } from './driver/cl257r-codec.js';
+import { R } from './driver/cl257r-registers.js';
 import {
   FIXED_SERIAL,
   FIXED_DEVICES,
@@ -190,6 +191,8 @@ class AppController {
       emergencyStop: () => this.emergencyStop(),
       // 测试流程
       startTest: () => this.startTest(),
+      readMotionParams: () => this.readMotionParams(),
+      writeMotionParams: (params) => this.writeMotionParams(params),
       clearLogs: () => this.#log.clear(),
       toggleDrawer: (tab) => this.#drawer.toggle(tab),
       openTab: (tab) => this.#drawer.open(tab),
@@ -820,6 +823,41 @@ class AppController {
     }
   }
 
+  /** 读取运动参数（速度/加减速/软限位），用于界面回填 */
+  async readMotionParams() {
+    if (!this.#stepper) return null;
+    const tolerance = { timeoutMs: 400, retries: 1 };
+    try {
+      const speed = await this.#stepper.readU16(R.positioningSpeed, tolerance);
+      const accel = await this.#stepper.readU16(R.accelTime, tolerance);
+      const decel = await this.#stepper.readU16(R.decelTime, tolerance);
+      const positive = await this.#stepper.readU32(R.positiveSoftLimit, tolerance);
+      const negative = await this.#stepper.readU32(R.negativeSoftLimit, tolerance);
+      this.#appendLog('info', null, `运动参数：速度 ${speed} rpm，加速 ${accel} ms，减速 ${decel} ms；软限位 ${negative} ~ ${positive}`);
+      return { speed, accel, decel, positiveSoftLimit: positive, negativeSoftLimit: negative };
+    } catch (err) {
+      const message = describeCommError(err);
+      this.#appendLog('err', null, `读取运动参数失败：${message}`);
+      this.#toast.show(`读取运动参数失败：${message}`);
+      return null;
+    }
+  }
+
+  /** 写入速度/加减速（16 位参数，0x06 即可） */
+  async writeMotionParams({ speed, accel, decel }) {
+    if (!this.#stepper) return false;
+    try {
+      await this.#stepper.setPositioningParams({ speed, accel, decel }, { timeoutMs: 500, retries: 1 });
+      this.#appendLog('info', null, `已写入运动参数：速度 ${speed} rpm，加速 ${accel} ms，减速 ${decel} ms`);
+      this.#toast.show('运动参数已写入');
+      return true;
+    } catch (err) {
+      const message = describeCommError(err);
+      this.#appendLog('err', null, `写入运动参数失败：${message}`);
+      this.#toast.show(`写入运动参数失败：${message}`);
+      return false;
+    }
+  }
   /* ------------------------------ 测试流程 -------------------------------- */
 
   #setTest(patch) {

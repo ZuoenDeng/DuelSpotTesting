@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 浏览器 UI 冒烟测试（可选工具，需要 puppeteer-core + 本机 Chrome/Edge）。
  *
  * 用法：
@@ -79,6 +79,14 @@ check('连接按钮下方显示三台从机状态', panel.deviceRows === 3, Stri
 check('未连接时三台从机显示为未连接', panel.idleRows === 3, String(panel.idleRows));
 check('界面显示固定通信参数（9600 8N1）', panel.connInfo.includes('9600') && panel.connInfo.includes('无校验'), panel.connInfo);
 check('串口选择与模拟设备按钮存在', panel.hasPortButtons);
+
+const extrasUi = await page.evaluate(() => ({
+  eStop: !!document.getElementById('btnEStop'),
+  motionSpeed: !!document.getElementById('motionSpeed'),
+  motionRead: !!document.getElementById('btnReadMotion'),
+}));
+check('主界面有急停按钮', extrasUi.eStop);
+check('设备页有运动参数读写入口', extrasUi.motionSpeed && extrasUi.motionRead);
 
 const motorCard = await page.evaluate(() => ({
   count: document.querySelectorAll('.motor-btns button').length,

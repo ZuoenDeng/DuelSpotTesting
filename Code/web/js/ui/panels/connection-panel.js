@@ -53,6 +53,20 @@ export class ConnectionPanel {
       ),
 
       el('div', { class: 'section' },
+        el('div', { class: 'section-title' }, '运动参数（驱动器，写入前需确认）'),
+        el('div', { class: 'field-grid' },
+          el('div', { class: 'field' }, el('label', {}, '定位速度 P10-32（rpm）'), el('input', { id: 'motionSpeed', type: 'number', value: '60' })),
+          el('div', { class: 'field' }, el('label', {}, '加速 P10-33（ms）'), el('input', { id: 'motionAccel', type: 'number', value: '100' })),
+          el('div', { class: 'field' }, el('label', {}, '减速 P10-34（ms）'), el('input', { id: 'motionDecel', type: 'number', value: '100' })),
+        ),
+        el('div', { class: 'btn-row', style: 'margin-top:8px' },
+          el('button', { class: 'btn-sm', id: 'btnReadMotion', type: 'button' }, '读取当前值'),
+          el('button', { class: 'btn-sm primary', id: 'btnWriteMotion', type: 'button' }, '写入参数'),
+        ),
+        el('div', { class: 'hint-text', id: 'motionInfo', style: 'margin-top:6px' }, '读取后可看到当前速度/加减速与软限位'),
+      ),
+
+      el('div', { class: 'section' },
         el('div', { class: 'section-title' }, '出厂通信参数'),
         el('div', { class: 'hint-text' },
           el('div', {}, `${describeFixedSerial()}；站号：重量 1 / 电阻 2 / 步进 3。`),
@@ -70,6 +84,12 @@ export class ConnectionPanel {
       btnReconnectAll: $('#btnReconnectAll', container),
       connInfo: $('#connInfo', container),
       deviceList: $('#deviceList', container),
+      motionSpeed: $('#motionSpeed', container),
+      motionAccel: $('#motionAccel', container),
+      motionDecel: $('#motionDecel', container),
+      btnReadMotion: $('#btnReadMotion', container),
+      btnWriteMotion: $('#btnWriteMotion', container),
+      motionInfo: $('#motionInfo', container),
     };
 
     // 事件委托：行内的「重连 / 忽略」
@@ -79,6 +99,31 @@ export class ConnectionPanel {
       const key = button.dataset.key;
       if (button.dataset.action === 'reconnect') this.#actions.reconnectDevice(key);
       if (button.dataset.action === 'ignore') this.#actions.toggleIgnoreDevice(key);
+    });
+
+    this.#refs.btnReadMotion?.addEventListener('click', async () => {
+      const params = await this.#actions.readMotionParams();
+      if (!params) return;
+      this.#refs.motionSpeed.value = String(params.speed);
+      this.#refs.motionAccel.value = String(params.accel);
+      this.#refs.motionDecel.value = String(params.decel);
+      this.#refs.motionInfo.textContent =
+        `速度 ${params.speed} rpm，加速 ${params.accel} ms，减速 ${params.decel} ms；软限位 ${params.negativeSoftLimit} ~ ${params.positiveSoftLimit}`;
+    });
+
+    this.#refs.btnWriteMotion?.addEventListener('click', async () => {
+      const speed = Number(this.#refs.motionSpeed.value) || 0;
+      const accel = Number(this.#refs.motionAccel.value) || 0;
+      const decel = Number(this.#refs.motionDecel.value) || 0;
+      if (speed < 1 || speed > 6000 || accel < 0 || decel < 0) {
+        this.#toast.show('参数范围不合法（速度 1~6000 rpm，加减速 ≥0 ms）');
+        return;
+      }
+      const ok = window.confirm(
+        `写入运动参数？\n定位速度 ${speed} rpm\n加速 ${accel} ms\n减速 ${decel} ms`,
+      );
+      if (!ok) return;
+      await this.#actions.writeMotionParams({ speed, accel, decel });
     });
   }
 

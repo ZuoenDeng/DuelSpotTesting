@@ -699,6 +699,17 @@ await test('驱动器 32 位参数用 0x10 写（目标位置）', async () => {
   });
 });
 
+await test('急停指令：控制字 Bit6 立刻停止运动', async () => {
+  await withStepper(async ({ driver }) => {
+    await driver.startRelativeMove(20000, { speed: 600, accel: 0, decel: 0 });
+    await sleep(120);
+    await driver.emergencyStop();
+    await sleep(150);
+    const status = await driver.readStatus({ timeoutMs: 300, retries: 0 });
+    assert(!status.running, '急停后运行位应为 0');
+  });
+});
+
 console.log('CL257R / 电阻模块 核心自测');
 console.log(results.join('\n'));
 console.log(`\n共 ${results.length} 项，失败 ${failures} 项`);
