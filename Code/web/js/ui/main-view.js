@@ -53,8 +53,8 @@ export class MainView {
 
     // ---- 行程设置：归零（仅清零设定值）/ 减量 / 进量 / 直接输入 ----
     $('#btnZero')?.addEventListener('click', () => actions()?.setTravel(0));
-    $('#btnTravel')?.addEventListener('click', () => actions()?.adjustTravel());
-    $('#btnTravelBack')?.addEventListener('click', () => actions()?.stepTravel(-1));
+    bindRepeatPress($('#btnTravel'), () => actions()?.adjustTravel());
+    bindRepeatPress($('#btnTravelBack'), () => actions()?.stepTravel(-1));
     $('#travelInput')?.addEventListener('change', (event) => actions()?.setTravel(Number(event.target.value)));
 
     // ---- 电机调节：上升 / 下降（短按一步、长按连续、松开停止）----
@@ -66,13 +66,13 @@ export class MainView {
     });
 
     // ---- 受力设置 ----
-    $('#btnForceUp')?.addEventListener('click', () => actions()?.adjustForce(0.01));
-    $('#btnForceDown')?.addEventListener('click', () => actions()?.adjustForce(-0.01));
+    bindRepeatPress($('#btnForceUp'), () => actions()?.adjustForce(0.01));
+    bindRepeatPress($('#btnForceDown'), () => actions()?.adjustForce(-0.01));
     $('#btnForceZero')?.addEventListener('click', () => actions()?.zeroForce());
 
     // ---- 保持时间 ----
-    $('#btnHoldAdd')?.addEventListener('click', () => actions()?.adjustHold(0.1));
-    $('#btnHoldSub')?.addEventListener('click', () => actions()?.adjustHold(-0.1));
+    bindRepeatPress($('#btnHoldAdd'), () => actions()?.adjustHold(0.1));
+    bindRepeatPress($('#btnHoldSub'), () => actions()?.adjustHold(-0.1));
     $('#btnHoldZero')?.addEventListener('click', () => actions()?.zeroHold());
 
     // 受力 / 保持时间：支持键盘直接输入
@@ -227,6 +227,45 @@ export class MainView {
 function nextSeqText(records) {
   const max = (records ?? []).reduce((acc, item) => Math.max(acc, Number(item.seq) || 0), 0);
   return pad0(max + 1, 3);
+}
+
+/**
+ * 绑定「点按一次 / 长按连续」的数值调整行为。
+ * - 按下立即执行一次
+ * - 按住超过 400 ms 后每 90 ms 重复一次
+ * - 松开 / 移出 / 取消立即停止
+ */
+function bindRepeatPress(button, onStep) {
+  if (!button) return;
+  let delayTimer = null;
+  let repeatTimer = null;
+
+  const stop = () => {
+    if (delayTimer) {
+      clearTimeout(delayTimer);
+      delayTimer = null;
+    }
+    if (repeatTimer) {
+      clearInterval(repeatTimer);
+      repeatTimer = null;
+    }
+  };
+
+  button.addEventListener('pointerdown', (event) => {
+    if (event.button != null && event.button !== 0) return;
+    event.preventDefault();
+    stop();
+    onStep();
+    delayTimer = setTimeout(() => {
+      delayTimer = null;
+      repeatTimer = setInterval(onStep, 90);
+    }, 400);
+  });
+  button.addEventListener('pointerup', stop);
+  button.addEventListener('pointerleave', stop);
+  button.addEventListener('pointercancel', stop);
+  // 指针按下时已执行过一次，避免 click 重复触发
+  button.addEventListener('click', (event) => event.preventDefault());
 }
 
 /**

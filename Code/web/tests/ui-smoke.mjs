@@ -355,6 +355,22 @@ const afterDisconnect = await page.evaluate(() => ({
 check('断开后连接状态复位', afterDisconnect.status === 'disconnected', afterDisconnect.status);
 check('断开后三台从机回到未连接', afterDisconnect.idleRows === 3, String(afterDisconnect.idleRows));
 
+// 关闭抽屉（断开测试后抽屉仍开着），再测长按连发
+await page.click('#drawerClose');
+await sleep(300);
+
+// 长按「加」连续增加（数值调整按钮支持长按连发）
+const holdBefore = await page.evaluate(() => window.__cl257rApp.store.get().process.holdSec);
+const holdAddHandle = await page.$('#btnHoldAdd');
+const holdAddBox = await holdAddHandle.boundingBox();
+await page.mouse.move(holdAddBox.x + holdAddBox.width / 2, holdAddBox.y + holdAddBox.height / 2);
+await page.mouse.down();
+await sleep(1200);
+await page.mouse.up();
+await sleep(250);
+const holdAfter = await page.evaluate(() => window.__cl257rApp.store.get().process.holdSec);
+check('长按加号可连续增加数值', holdAfter - holdBefore >= 0.5, `${holdBefore} -> ${holdAfter}`);
+
 console.log('WEB UI 冒烟测试');
 console.log(results.join('\n'));
 console.log(`\n共 ${results.length} 项，失败 ${failures} 项`);
