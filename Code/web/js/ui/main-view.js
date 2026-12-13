@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -76,11 +76,8 @@ export class MainView {
     $('#btnBrowse')?.addEventListener('click', () => actions()?.browseRecords());
     $('#btnStart')?.addEventListener('click', () => actions()?.startTest());
 
-    // 急停：任何时候都可点，二次确认后下发控制字 Bit6
-    $('#btnEStop')?.addEventListener('click', () => {
-      if (!window.confirm('确认急停？将立即发送急停指令（控制字 Bit6）')) return;
-      actions()?.emergencyStop();
-    });
+    // 急停：按下立即执行（安全功能不做二次确认）
+    $('#btnEStop')?.addEventListener('click', () => actions()?.emergencyStop());
   }
 
   /** 通信状态（顶部胶囊） */

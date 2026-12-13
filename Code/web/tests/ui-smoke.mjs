@@ -46,6 +46,8 @@ const consoleErrors = [];
 const pageErrors = [];
 page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
 page.on('pageerror', (err) => pageErrors.push(err.message));
+let dialogOpened = false;
+page.on('dialog', async (dialog) => { dialogOpened = true; await dialog.dismiss(); });
 
 await page.goto(URL, { waitUntil: 'networkidle2', timeout: 20000 });
 await page.waitForFunction(() => !!window.__cl257rApp, { timeout: 10000 });
@@ -139,12 +141,19 @@ check('步进驱动器状态显示状态字', connected.rows.some((r) => r.key =
 check('全部在线时不弹失联提示', connected.modalOpen === false);
 check('顶部显示通信在线', connected.commText.includes('在线'), connected.commText);
 check('主界面测力值显示真实重量', Math.abs(parseFloat(connected.force) - 2.34) < 0.02, connected.force);
+
 check('主界面电阻值显示真实读数', Math.abs(parseFloat(connected.res) - 12.4) < 0.2, connected.res);
 await page.screenshot({ path: path.join(SHOT_DIR, '03-已连接.png') });
 
 // 关闭抽屉，回到主界面做运动与测试
 await page.click('#drawerClose');
 await sleep(300);
+
+// 急停：按下立即执行，不应弹确认框
+await page.click('#btnEStop');
+await sleep(400);
+check('急停按下立即执行（无确认弹窗）', dialogOpened === false);
+await sleep(400);
 
 // 长按「上升」：连续运动，松开停止（先把步长设为 5 mm，速度 = 5 mm/s）
 await page.select('#stepSelect', '5');
