@@ -1,4 +1,4 @@
-package com.duelspot.stepper.transport.serial
+﻿package com.duelspot.stepper.transport.serial
 
 import com.duelspot.stepper.core.modbus.Crc16
 import com.duelspot.stepper.core.modbus.ModbusRtu
@@ -140,6 +140,56 @@ object SerialDiagnostics {
         }
     }
 
+    /** 执行 shell 命令并返回输出（用于 dump 设备树 / sysfs） */
+    private fun sh(command: String, timeoutMs: Long = 1500): String = runCatching {
+        val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        process.waitFor()
+        output
+    }.getOrDefault("(不可用)")
+
+    /**
+     * 板级信息：设备树里串口节点、GPIO、cmdline。
+     * 用于确认“哪个 ttyS 是 485、方向脚由谁控制”。
+     */
+    fun boardInfo(): String = buildString {
+        appendLine("== 板级信息 ==")
+        appendLine("[model] " + sh("cat /proc/device-tree/model"))
+        appendLine("[compatible] " + sh("cat /proc/device-tree/compatible"))
+        appendLine("[cmdline] " + sh("cat /proc/cmdline"))
+        appendLine()
+        appendLine("[/proc/device-tree 顶层]")
+        appendLine(sh("ls /proc/device-tree"))
+        appendLine()
+        appendLine("[串口节点]")
+        appendLine(sh("ls -d /proc/device-tree/serial@* /proc/device-tree/soc*/serial@* 2>/dev/null"))
+        appendLine()
+        appendLine("[各串口节点属性]")
+        appendLine(
+            sh(
+                "for d in /proc/device-tree/serial@* /proc/device-tree/soc*/serial@*; do " +
+                    "[ -d \"\$d\" ] || continue; echo \"--- \$d\"; " +
+                    "for f in status linux,rs485-enabled-at-boot-time rs485-rts-delay pinctrl-names " +
+                    "linux,rs485-rx-during-tx dma-names; do " +
+                    "if [ -f \"\$d/\$f\" ]; then echo \"  \$f = $(tr -d '\\0' < \"\$d/\$f\")\"; fi; done; done",
+            ),
+        )
+        appendLine()
+        appendLine("[/sys/class/tty 设备链接]")
+        appendLine(sh("ls -l /sys/class/tty | grep -i 'ttyS\\|ttyHSL\\|ttyMSM' | head -20"))
+        appendLine()
+        appendLine("[/sys/class/gpio]")
+        appendLine(sh("ls /sys/class/gpio 2>/dev/null | head -40"))
+        appendLine()
+        appendLine("[/sys/class/tty/ttyS*/device/of_node 状态]")
+        appendLine(
+            sh(
+                "for n in /sys/class/tty/ttyS*; do [ -e \"\$n\" ] || continue; " +
+                    "echo -n \"\$n -> \"; readlink \"\$n/device/of_node\" 2>/dev/null || echo '(无 of_node)'; done",
+            ),
+        )
+        appendLine()
+    }
     const val MODE_MANUAL_RTS = 4
 
     fun describeMode(mode: Int): String = when (mode) {

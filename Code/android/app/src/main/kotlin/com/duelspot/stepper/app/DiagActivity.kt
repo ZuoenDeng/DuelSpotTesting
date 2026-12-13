@@ -150,6 +150,8 @@ private suspend fun runDiagnostics(onProgress: (String) -> Unit): String = withC
     builder.appendLine("== /proc/tty/driver/serial ==")
     builder.appendLine(SerialDiagnostics.procSerial())
     builder.appendLine()
+    onProgress("读取板级信息…")
+    builder.append(SerialDiagnostics.boardInfo())
 
     // 端口 × RS485 模式 × 从站
     val modes = listOf(0, 1, 2, -1, SerialDiagnostics.MODE_MANUAL_RTS)
@@ -196,11 +198,8 @@ private suspend fun runDiagnostics(onProgress: (String) -> Unit): String = withC
                     )
                 }
             }
-            if (modeHasResponse || lines.contains("打开失败")) {
-                builder.append(lines)
-            } else {
-                builder.appendLine("  [${SerialDiagnostics.describeMode(mode)}] 三站号均无应答")
-            }
+            // 始终输出每个站号的细节（flags / 回显 / 原始字节），便于定位断在哪一步
+            builder.append(lines)
         }
         builder.appendLine()
     }
