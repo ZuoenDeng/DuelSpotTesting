@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 18:20 · 行程可输入';
+const APP_BUILD = '2026-12-13 18:30 · 无零位·相对复位';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -1085,9 +1085,9 @@ class AppController {
       const pass = forceOk && resistanceOk;
       this.#setTest({ pressureKg: pressure, resistanceOhm: resistance, pass });
 
-      // 4) 自动复位到 0
+      // 4) 自动复位：相对退回起点（开环无零位，不用绝对 0）
       this.#setTest({ phase: 'returning', message: '复位中…' });
-      await this.#stepper.startAbsoluteMove(0, {
+      await this.#stepper.startRelativeMove(-mmToCounts(travelMm, this.#countsParams()), {
         speed: PROCESS_DEFAULTS.travelSpeedRpm,
         accel: PROCESS_DEFAULTS.accelMs,
         decel: PROCESS_DEFAULTS.decelMs,

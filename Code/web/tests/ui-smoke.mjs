@@ -242,6 +242,7 @@ check('工艺参数设置生效（0.5 mm / 0.05 kg / 0.1 s）',
   JSON.stringify(processState));
 
 // 开始测试：压接 → 保压 → 判定 → 复位 → 记录
+const preTestPosition = await page.evaluate(() => window.__cl257rApp.store.get().monitor?.feedbackPosition ?? null);
 await page.click('#btnStart');
 await page.waitForFunction(() => window.__cl257rApp.store.get().testRun.phase === 'done', { timeout: 20000 })
   .then(() => check('测试流程走完（压接/保压/判定/复位）', true))
@@ -258,7 +259,7 @@ const afterTest = await page.evaluate(() => ({
 }));
 check('测试后生成一条记录', afterTest.records === 1, JSON.stringify(afterTest.testRun));
 check('记录表出现一行', afterTest.rows === 1, String(afterTest.rows));
-check('测试后自动复位到 0', afterTest.position === 0, String(afterTest.position));
+check('测试后相对退回起点', afterTest.position === preTestPosition, String(afterTest.position) + ' vs ' + String(preTestPosition));
 
 // 浏览数据：弹窗显示记录
 await page.click('#btnBrowse');
