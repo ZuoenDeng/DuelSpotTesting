@@ -22,10 +22,12 @@ export const PROCESS_DEFAULTS = Object.freeze({
 
   /** 长按点动：按下超过该时长开始连续运动，松开停止 */
   jogLongPressDelayMs: 350,
-  /** 长按连续运动单次下发的行程（mm）与速度（rpm），以及最长保持时间（防松手丢失） */
-  jogChunkMm: 2,
-  /** 长按期间重下目标的间隔（ms）；应小于走完一段的时间以保持连续 */
-  jogRepeatMs: 80,
+  /** 长按连续运动：一次下发到最大行程，按速度连续走；松开立即停止 */
+  jogSpeedMmPerSec: 10,
+  /** 长按一次最多允许走的行程（mm），仍受软限位/撞机保护 */
+  jogTravelMm: 30,
+  /** 长按停止时的减速时间（ms），越小松手后余量越小 */
+  jogDecelMs: 50,
   jogSpeedRpm: 60,
   jogMaxHoldMs: 15000,
   /** 撞机/超载保护：运动过程中【正压力】超过该值立即急停（负值=未接触/回程，不触发） */

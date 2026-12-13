@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 17:20 · 长按连续';
+const APP_BUILD = '2026-12-13 17:30 · 长按10mm/s';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -713,18 +713,25 @@ class AppController {
     this.#startSafetyWatch();
     this.#jogTimer = setTimeout(() => this.jogStop(), PROCESS_DEFAULTS.jogMaxHoldMs);
     try {
-      // 按住期间连续进给：不等到位，每 80 ms 用 interrupt 重下一个小目标，
-      // 驱动器保持连续运动（不会每段停一下），松开立即停止。
-      const chunk = Math.max(this.#stepMm(), 0.5);
+      // 长按 = 一次连续运动：直接下发到最大行程，按 10 mm/s 连续走，
+      // 不重发目标（避免顿挫），松开时由 jogStop 发停止。
+      const { leadMm } = this.#store.get().calibration;
+      const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
+      const speedRpm = Math.max(1, Math.round((PROCESS_DEFAULTS.jogSpeedMmPerSec * 60) / lead));
+      const counts = mmToCounts(PROCESS_DEFAULTS.jogTravelMm * direction, this.#countsParams());
+      await this.#stepper.setPositioningParams(
+        { speed: speedRpm, decel: PROCESS_DEFAULTS.jogDecelMs },
+        { timeoutMs: 500, retries: 1 },
+      );
+      await this.#stepper.startRelativeMove(counts, {
+        speed: speedRpm,
+        accel: PROCESS_DEFAULTS.accelMs,
+        decel: PROCESS_DEFAULTS.jogDecelMs,
+        interrupt: true,
+      });
+      // 运动在驱动器内部连续执行；这里只等待松开（jogStop 会发停止）
       while (this.#jogActive && !this.#collisionStop) {
-        const counts = mmToCounts(chunk * direction, this.#countsParams());
-        await this.#stepper.startRelativeMove(counts, {
-          speed: PROCESS_DEFAULTS.jogSpeedRpm,
-          accel: PROCESS_DEFAULTS.accelMs,
-          decel: PROCESS_DEFAULTS.decelMs,
-          interrupt: true,
-        });
-        await sleep(PROCESS_DEFAULTS.jogRepeatMs);
+        await sleep(50);
       }
     } catch (err) {
       if (this.#jogActive && !this.#collisionStop) {
