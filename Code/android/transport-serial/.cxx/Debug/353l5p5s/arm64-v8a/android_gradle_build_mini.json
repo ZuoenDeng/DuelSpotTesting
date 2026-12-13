@@ -1,0 +1,27 @@
+{
+  "buildFiles": [
+    "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\src\\main\\cpp\\CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\.tmp\\android\\sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+      "-C",
+      "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\.cxx\\Debug\\353l5p5s\\arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\.tmp\\android\\sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+    "-C",
+    "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\.cxx\\Debug\\353l5p5s\\arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "serial_port::@6890427a1f51a3e7e1df": {
+      "artifactName": "serial_port",
+      "abi": "arm64-v8a",
+      "output": "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\build\\intermediates\\cxx\\Debug\\353l5p5s\\obj\\arm64-v8a\\libserial_port.so",
+      "runtimeFiles": []
+    }
+  }
+}

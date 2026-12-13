@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "com.duelspot.stepper.app"
+    ndkVersion = "26.1.10909125"
     compileSdk = 34
 
     defaultConfig {

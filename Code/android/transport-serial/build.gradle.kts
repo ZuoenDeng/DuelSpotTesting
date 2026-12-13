@@ -1,10 +1,11 @@
-plugins {
+﻿plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
 }
 
 android {
     namespace = "com.duelspot.stepper.transport.serial"
+    ndkVersion = "26.1.10909125"
     compileSdk = 34
 
     defaultConfig {

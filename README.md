@@ -1,4 +1,4 @@
-# 双点毛细管压接及电阻检测工装
+﻿# 双点毛细管压接及电阻检测工装
 
 RS485（Modbus RTU）三设备工装：**步进驱动器 CL257R-ABZ** + **电阻模块 R-X08** + **重量变送器 Y201**，
 配套一台 1024×600 工业平板界面。当前以 **Web（HTML）版** 做功能验证与定版，之后移植 Android。
@@ -14,6 +14,7 @@ RS485（Modbus RTU）三设备工装：**步进驱动器 CL257R-ABZ** + **电阻
 | 测试流程（压接 → 保压 → 判定 → 复位 → 记录） | ✅ 模拟验证 |
 | 测试记录持久化 + CSV 导出 | ✅ |
 | 真机运动与判定标定 | ⏳ 待现场参数确认 |
+| Android APK（v0.1.0，debug 签名） | ✅ 已构建，见 `Code/android/build-apk.cmd` |
 | Android 界面移植 | ⏳ HTML 定版后进行 |
 
 **验证计数**：协议/驱动单测 **40/40**、浏览器全流程 **46/46**、Android JVM 驱动（CL257R / 电阻 / Y201）**18/18 / 8/8 / 8/8**、真机联调 **11/11 + 5/5**。
@@ -62,6 +63,14 @@ node Code\web\tests\ui-smoke.mjs
 | 方向 | 上升 = 正方向 |
 | 受力允差 | ±0.05 kg |
 | 电阻合格区间 | 10.0 ~ 14.0 Ω |
+
+## 安装包（APK）
+
+```bat
+Code\android\build-apk.cmd        # 一键构建（需本机 .tmp 工具链，见 Code/android/README.md）
+```
+
+产物：`dist/DuelSpotStepper-debug.apk`（9.3 MB，arm64-v8a/armeabi-v7a/x86_64，minSdk 24，targetSdk 34，可用于 Android 11 平板）。
 
 ## 文档
 
