@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -34,26 +34,22 @@
           <div class="card-title">行程设置 <span class="tag" id="travelTag">步进 0.1 mm / 次</span></div>
           <div class="ctrl-row">
             <button class="btn btn-side" id="btnZero" type="button">归零</button>
-            <button class="btn btn-mini" id="btnTravelBack" type="button">−</button>
+            <button class="btn btn-side" id="btnTravelBack" type="button">减</button>
             <div class="num-box">
               <input class="num-input" id="travelInput" type="number" min="0" max="30" step="0.01" value="0.00">
               <span class="unit">mm</span>
             </div>
-            <button class="btn btn-side" id="btnTravel" type="button">进量</button>
+            <button class="btn btn-side" id="btnTravel" type="button">加</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">受力设置 <span class="tag">上 / 下箭头调整受力值</span></div>
+          <div class="card-title">受力设置 <span class="tag">按「加 / 减」调整受力值</span></div>
           <div class="ctrl-row">
             <button class="btn btn-side" id="btnForceZero" type="button">归零</button>
-            <button class="btn btn-vert" id="btnForceDown" type="button" aria-label="减小受力">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M12 19l-7-9h14z" fill="#1F6FEB"></path></svg>
-            </button>
-            <div class="num-box"><span class="num" id="forceVal">0.000</span><span class="unit">kg</span></div>
-            <button class="btn btn-vert" id="btnForceUp" type="button" aria-label="增加受力">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M12 5l7 9H5z" fill="#1F6FEB"></path></svg>
-            </button>
+            <button class="btn btn-side" id="btnForceDown" type="button">减</button>
+            <div class="num-box"><span class="num" id="forceVal">0.00</span><span class="unit">kg</span></div>
+            <button class="btn btn-side" id="btnForceUp" type="button">加</button>
           </div>
         </div>
 

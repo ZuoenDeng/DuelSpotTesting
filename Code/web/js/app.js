@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 18:50 · 步长上移';
+const APP_BUILD = '2026-12-13 19:00 · 加减统一';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];

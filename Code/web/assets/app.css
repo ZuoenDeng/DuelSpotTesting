@@ -356,7 +356,7 @@ tbody tr.row-fail td { background: #FDF3F3; color: #B33A3A; }
 /* ===== 行程数值：可直接输入 + 减量 ===== */
 .num-input {
   width: 100%; border: none; background: transparent; text-align: center;
-  font-size: 34px; font-weight: 700; color: #16233A; font-family: inherit;
+  font-size: 28px; font-weight: 700; color: #16233A; font-family: inherit;
   outline: none; padding: 0; -moz-appearance: textfield;
 }
 .num-input::-webkit-outer-spin-button,

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -119,7 +119,7 @@ export class MainView {
     if (travelInput && document.activeElement !== travelInput) {
       travelInput.value = Number(process.travelMm).toFixed(2);
     }
-    setText($('#forceVal'), Number(process.forceKg).toFixed(3));
+    setText($('#forceVal'), Number(process.forceKg).toFixed(2));
     setText($('#holdVal'), Number(process.holdSec).toFixed(1));
     setText($('#metaSeq'), nextSeqText(state.records));
 
