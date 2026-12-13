@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 17:50 · 速度=步长';
+const APP_BUILD = '2026-12-13 18:00 · 速度=步长/间歇';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -719,7 +719,32 @@ class AppController {
       const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
       // 长按速度 = 当前步长（mm/s）；受驱动器最低 1 rpm 限制（导程 4 mm 时约 0.067 mm/s）
       const targetMmPerSec = this.#stepMm();
-      const speedRpm = Math.max(1, Math.round((targetMmPerSec * 60) / lead));
+      const exactRpm = (targetMmPerSec * 60) / lead;
+      if (exactRpm < 1) {
+        // 目标速度低于 1 rpm：改为“每秒走一个步长”的间歇点动，
+        // 平均速度 = 步长 mm/s（0.01 mm 步长 = 0.01 mm/s）
+        while (this.#jogActive && !this.#collisionStop) {
+          const cycleStart = Date.now();
+          await this.#stepper.startRelativeMove(
+            mmToCounts(this.#stepMm() * direction, this.#countsParams()),
+            {
+              speed: 1,
+              accel: PROCESS_DEFAULTS.accelMs,
+              decel: PROCESS_DEFAULTS.jogDecelMs,
+              interrupt: true,
+            },
+          );
+          await this.#stepper.waitInPosition({
+            timeoutMs: 3000,
+            pollMs: 50,
+            shouldStop: () => !this.#jogActive || this.#collisionStop,
+          });
+          const elapsed = Date.now() - cycleStart;
+          if (elapsed < 1000) await sleep(1000 - elapsed);
+        }
+        return;
+      }
+      const speedRpm = Math.max(1, Math.floor(exactRpm));
       const counts = mmToCounts(PROCESS_DEFAULTS.jogTravelMm * direction, this.#countsParams());
       await this.#stepper.setPositioningParams(
         { speed: speedRpm, decel: PROCESS_DEFAULTS.jogDecelMs },
