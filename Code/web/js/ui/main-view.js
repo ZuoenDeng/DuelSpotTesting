@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -167,7 +167,7 @@ export class MainView {
     let descText = message;
     if (!descText) {
       if (!connected) {
-        descText = '设置测试条件后，点击「开始测试」；保持时间到后自动复位并保存数据。';
+        descText = '压接 → 保压 → 复位，自动保存记录';
       } else {
         const monitor = state.monitor;
         const weight = state.extras?.weight;
