@@ -1,6 +1,7 @@
 /**
  * 开发用静态服务器：所有响应带 Cache-Control: no-store，
  * 避免浏览器缓存旧 JS（排查时最常见的坑）。
+ * 同时把每个请求追加到 .tmp/logs/http.log，便于确认页面是否真的刷新了。
  *
  * 运行：node server.mjs <静态目录> [端口]
  */
@@ -10,6 +11,7 @@ import path from 'node:path';
 
 const root = path.resolve(process.argv[2] ?? '.');
 const port = Number(process.argv[3] ?? 8099);
+const logFile = 'C:/Users/zedeng/Desktop/DuelSpotTesting/.tmp/logs/http.log';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -24,9 +26,19 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+function appendLog(line) {
+  try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.appendFileSync(logFile, line + '\n');
+  } catch {
+    // 记录失败不影响服务
+  }
+}
+
 http
   .createServer((req, res) => {
     const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+    appendLog(`${new Date().toISOString()} ${req.method} ${urlPath}`);
     const relative = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
     const file = path.join(root, relative);
     if (!file.startsWith(root)) {
@@ -50,5 +62,5 @@ http
     });
   })
   .listen(port, '127.0.0.1', () => {
-    console.log(`web server: http://127.0.0.1:${port}/  (root=${root}, no-store)`);
+    console.log(`web server: http://127.0.0.1:${port}/  (root=${root}, no-store, log=${logFile})`);
   });

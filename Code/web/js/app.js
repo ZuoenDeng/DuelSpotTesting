@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 16:45 · FC16';
+const APP_BUILD = '2026-12-13 16:22 · drain-fix';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -289,7 +289,7 @@ class AppController {
       master.attach();
       await transport.open({ ...FIXED_SERIAL });
       // 总线刚打开时设备/适配器需要短暂稳定，避免首帧丢失被误判离线
-      await sleep(200);
+      await sleep(300);
 
       this.#transport = transport;
       this.#master = master;
@@ -383,19 +383,19 @@ class AppController {
 
     if (this.#stepper) {
       await probe('stepper', async () => {
-        const status = await this.#stepper.readStatus({ timeoutMs: 250, retries: 1 });
+        const status = await this.#stepper.readStatus({ timeoutMs: 500, retries: 1 });
         return `状态字 0x${status.raw.toString(16).toUpperCase().padStart(4, '0')}（${statusText(status)}）`;
       });
     }
     if (this.#resistance) {
       await probe('resistance', async () => {
-        const snapshot = await this.#resistance.readChannels({ timeoutMs: 250, retries: 1 });
+        const snapshot = await this.#resistance.readChannels({ timeoutMs: 500, retries: 1 });
         return snapshot.channels.map((item) => `CH${item.index}=${item.ohms.toFixed(1)} Ω`).join('　') || '无数据';
       });
     }
     if (this.#weight) {
       await probe('weight', async () => {
-        const weight = await this.#weight.readWeight({ timeoutMs: 250, retries: 1 });
+        const weight = await this.#weight.readWeight({ timeoutMs: 500, retries: 1 });
         return `${weight.text}（原始 ${weight.raw}，分度 ${weight.divisionText}）`;
       });
     }

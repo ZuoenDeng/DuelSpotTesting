@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Modbus RTU 主站（半双工事务模型）。
  *
  * 职责：
@@ -171,6 +171,10 @@ export class ModbusMaster {
 
   #transact(adu, { slaveId, timeoutMs, retries, parse }) {
     return this.#enqueue(async () => {
+      // 上一事务超时后，先等静默窗口结束再发下一帧，
+      // 否则新请求的应答会被当成“迟到帧”丢弃（实测踩过）。
+      const waitDrain = this.#drainUntil - nowMs();
+      if (waitDrain > 0) await sleep(waitDrain);
       let lastError = null;
       try {
         for (let attempt = 0; attempt <= retries; attempt++) {
