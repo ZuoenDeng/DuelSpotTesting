@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 18:10 · 急停即时';
+const APP_BUILD = '2026-12-13 18:20 · 行程可输入';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -180,6 +180,8 @@ class AppController {
       // 工艺参数
       adjustTravel: (delta) => this.adjustTravel(delta),
       setStepMm: (value) => this.setStepMm(value),
+      setTravel: (value) => this.setTravelValue(value),
+      stepTravel: (sign) => this.adjustTravel(sign * this.#stepMm()),
       adjustForce: (delta) => this.adjustForce(delta),
       adjustHold: (delta) => this.adjustHold(delta),
       saveConditions: () => this.saveConditions(),
@@ -190,6 +192,7 @@ class AppController {
       jogStart: (direction) => this.jogStart(direction),
       jogStop: () => this.jogStop(),
       zeroAxis: () => this.zeroAxis(),
+      homing: () => this.zeroAxis(),
       stopMotion: () => this.stopMotion(),
       emergencyStop: () => this.emergencyStop(),
       // 测试流程
@@ -607,6 +610,14 @@ class AppController {
     this.#persist();
   }
 
+  /** 直接设定行程（可增可减，0~上限） */
+  setTravelValue(value) {
+    const travelMm = Math.max(0, Math.min(PROCESS_DEFAULTS.maxTravelMm, Number(value) || 0));
+    this.#store.patch({
+      process: { ...this.#store.get().process, travelMm: Math.round(travelMm * 1000) / 1000 },
+    });
+    this.#persist();
+  }
   adjustTravel(delta) {
     const process = this.#store.get().process;
     const travelMm = Math.max(0, Math.min(PROCESS_DEFAULTS.maxTravelMm,

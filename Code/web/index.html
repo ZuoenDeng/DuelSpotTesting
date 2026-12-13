@@ -34,7 +34,11 @@
           <div class="card-title">行程设置 <span class="tag" id="travelTag">步进 0.1 mm / 次</span></div>
           <div class="ctrl-row">
             <button class="btn btn-side" id="btnZero" type="button">归零</button>
-            <div class="num-box"><span class="num" id="travelVal">00.00</span><span class="unit">mm</span></div>
+            <div class="num-box">
+              <input class="num-input" id="travelInput" type="number" min="0" max="30" step="0.01" value="0.00">
+              <span class="unit">mm</span>
+            </div>
+            <button class="btn btn-mini" id="btnTravelBack" type="button">−</button>
             <button class="btn btn-side" id="btnTravel" type="button">进量</button>
           </div>
         </div>

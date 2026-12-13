@@ -177,14 +177,43 @@ check('长按上升进入连续运动', duringHold.busy === true && duringHold.m
 check('长按期间位置持续增加', (afterRelease.position ?? 0) > 200, JSON.stringify(afterRelease));
 check('松开后停止连续运动', afterRelease.busy === false, JSON.stringify(afterRelease));
 
-// 归零：回零后位置清零
+// 归零：仅把行程设定值清零，不驱动电机
+await page.click('#btnTravel');
+await sleep(250);
+const afterAdd = await page.evaluate(() => document.getElementById('travelInput').value);
+check('进量按步长增加设定值', Number(afterAdd) === 5, afterAdd);
+
+await page.click('#btnTravelBack');
+await sleep(250);
+const afterBack = await page.evaluate(() => document.getElementById('travelInput').value);
+check('减量按钮可减少设定值', Number(afterBack) === 0, afterBack);
+
+await page.evaluate(() => {
+  const input = document.getElementById('travelInput');
+  input.value = '2.5';
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await sleep(250);
+const afterInput = await page.evaluate(() => window.__cl257rApp.store.get().process.travelMm);
+check('行程数值可直接输入', Math.abs(afterInput - 2.5) < 0.001, String(afterInput));
+
 await page.click('#btnZero');
+await sleep(300);
+const zeroState = await page.evaluate(() => ({
+  travel: document.getElementById('travelInput').value,
+  position: window.__cl257rApp.store.get().monitor?.feedbackPosition ?? null,
+}));
+check('归零只清零行程设定值', Number(zeroState.travel) === 0, JSON.stringify(zeroState));
+check('归零不驱动电机（位置不变）', zeroState.position > 200, JSON.stringify(zeroState));
+
+// 驱动器回零走设备页入口（测试里直接调用对应动作）
+await page.evaluate(() => window.__cl257rApp.controller.actions.homing());
 await sleep(1500);
 const homedState = await page.evaluate(() => ({
   position: window.__cl257rApp.store.get().monitor?.feedbackPosition ?? null,
   homingDone: window.__cl257rApp.store.get().monitor?.status?.homingDone,
 }));
-check('归零后位置回到 0', homedState.position === 0, JSON.stringify(homedState));
+check('驱动器回零后位置回到 0', homedState.position === 0, JSON.stringify(homedState));
 
 // 把步长调回 0.1 mm，短按应为 25 指令
 await page.select('#stepSelect', '0.1');

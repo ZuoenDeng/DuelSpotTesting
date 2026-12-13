@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -51,9 +51,11 @@ export class MainView {
     tick();
     setInterval(tick, 1000);
 
-    // ---- 行程设置：归零 / 进量 ----
-    $('#btnZero')?.addEventListener('click', () => actions()?.zeroAxis());
+    // ---- 行程设置：归零（仅清零设定值）/ 减量 / 进量 / 直接输入 ----
+    $('#btnZero')?.addEventListener('click', () => actions()?.setTravel(0));
     $('#btnTravel')?.addEventListener('click', () => actions()?.adjustTravel());
+    $('#btnTravelBack')?.addEventListener('click', () => actions()?.stepTravel(-1));
+    $('#travelInput')?.addEventListener('change', (event) => actions()?.setTravel(Number(event.target.value)));
 
     // ---- 电机调节：上升 / 下降（短按一步、长按连续、松开停止）----
     bindHoldJog($('#btnMotorUp'), 1, actions);
@@ -111,7 +113,10 @@ export class MainView {
   render(state) {
     this.#state = { ...this.#state, ...state };
     const process = state.process ?? this.#state.process;
-    setText($('#travelVal'), Number(process.travelMm).toFixed(2));
+    const travelInput = $('#travelInput');
+    if (travelInput && document.activeElement !== travelInput) {
+      travelInput.value = Number(process.travelMm).toFixed(2);
+    }
     setText($('#forceVal'), Number(process.forceKg).toFixed(3));
     setText($('#holdVal'), Number(process.holdSec).toFixed(1));
     setText($('#metaSeq'), nextSeqText(state.records));

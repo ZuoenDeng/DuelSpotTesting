@@ -353,3 +353,16 @@ tbody tr.row-fail td { background: #FDF3F3; color: #B33A3A; }
   flex: 1; height: 26px; border-radius: 6px; border: 1px solid #D7DEE8;
   background: #F4F7FB; color: #16233A; font-size: 12px; padding: 0 6px;
 }
+/* ===== 行程数值：可直接输入 + 减量 ===== */
+.num-input {
+  width: 100%; border: none; background: transparent; text-align: center;
+  font-size: 34px; font-weight: 700; color: #16233A; font-family: inherit;
+  outline: none; padding: 0; -moz-appearance: textfield;
+}
+.num-input::-webkit-outer-spin-button,
+.num-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.btn-mini {
+  flex: none; width: 34px; height: 44px; padding: 0; font-size: 20px; font-weight: 700;
+  border-radius: 10px; border: 1px solid #C9D6EA; background: #F4F7FB; color: #1F6FEB;
+}
+.btn-mini:hover { background: #EAF2FE; }

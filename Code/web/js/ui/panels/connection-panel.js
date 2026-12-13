@@ -67,6 +67,7 @@ export class ConnectionPanel {
           el('button', { class: 'btn-sm', id: 'btnReadMotion', type: 'button' }, '读取当前值'),
           el('button', { class: 'btn-sm primary', id: 'btnWriteMotion', type: 'button' }, '写入运动参数'),
           el('button', { class: 'btn-sm danger', id: 'btnWriteSoft', type: 'button' }, '写入软限位'),
+          el('button', { class: 'btn-sm', id: 'btnHoming', type: 'button' }, '驱动器回零'),
         ),
         el('div', { class: 'hint-text', id: 'motionInfo', style: 'margin-top:6px' }, '读取后可看到当前速度/加减速与软限位'),
       ),
@@ -97,6 +98,7 @@ export class ConnectionPanel {
       softNegMm: $('#softNegMm', container),
       softPosMm: $('#softPosMm', container),
       btnWriteSoft: $('#btnWriteSoft', container),
+      btnHoming: $('#btnHoming', container),
       motionInfo: $('#motionInfo', container),
     };
 
@@ -146,6 +148,11 @@ export class ConnectionPanel {
       );
       if (!ok) return;
       await this.#actions.writeSoftLimits({ negativeMm: negative, positiveMm: positive });
+    });
+
+    this.#refs.btnHoming?.addEventListener('click', async () => {
+      if (!window.confirm('确认驱动器回零？电机会动作')) return;
+      await this.#actions.homing();
     });
   }
 
