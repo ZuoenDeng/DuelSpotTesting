@@ -59,9 +59,14 @@ export class ConnectionPanel {
           el('div', { class: 'field' }, el('label', {}, '加速 P10-33（ms）'), el('input', { id: 'motionAccel', type: 'number', value: '100' })),
           el('div', { class: 'field' }, el('label', {}, '减速 P10-34（ms）'), el('input', { id: 'motionDecel', type: 'number', value: '100' })),
         ),
+        el('div', { class: 'field-grid', style: 'margin-top:8px' },
+          el('div', { class: 'field' }, el('label', {}, '负软限位（mm）'), el('input', { id: 'softNegMm', type: 'number', value: '0' })),
+          el('div', { class: 'field' }, el('label', {}, '正软限位（mm）'), el('input', { id: 'softPosMm', type: 'number', value: '30' })),
+        ),
         el('div', { class: 'btn-row', style: 'margin-top:8px' },
           el('button', { class: 'btn-sm', id: 'btnReadMotion', type: 'button' }, '读取当前值'),
-          el('button', { class: 'btn-sm primary', id: 'btnWriteMotion', type: 'button' }, '写入参数'),
+          el('button', { class: 'btn-sm primary', id: 'btnWriteMotion', type: 'button' }, '写入运动参数'),
+          el('button', { class: 'btn-sm danger', id: 'btnWriteSoft', type: 'button' }, '写入软限位'),
         ),
         el('div', { class: 'hint-text', id: 'motionInfo', style: 'margin-top:6px' }, '读取后可看到当前速度/加减速与软限位'),
       ),
@@ -89,6 +94,9 @@ export class ConnectionPanel {
       motionDecel: $('#motionDecel', container),
       btnReadMotion: $('#btnReadMotion', container),
       btnWriteMotion: $('#btnWriteMotion', container),
+      softNegMm: $('#softNegMm', container),
+      softPosMm: $('#softPosMm', container),
+      btnWriteSoft: $('#btnWriteSoft', container),
       motionInfo: $('#motionInfo', container),
     };
 
@@ -124,6 +132,20 @@ export class ConnectionPanel {
       );
       if (!ok) return;
       await this.#actions.writeMotionParams({ speed, accel, decel });
+    });
+
+    this.#refs.btnWriteSoft?.addEventListener('click', async () => {
+      const negative = Number(this.#refs.softNegMm.value);
+      const positive = Number(this.#refs.softPosMm.value);
+      if (!Number.isFinite(negative) || !Number.isFinite(positive) || positive <= negative) {
+        this.#toast.show('软限位不合法：正限位必须大于负限位');
+        return;
+      }
+      const ok = window.confirm(
+        `写入软限位？\n负限位 ${negative} mm\n正限位 ${positive} mm\n（按当前每圈指令数与导程换算成指令数）`,
+      );
+      if (!ok) return;
+      await this.#actions.writeSoftLimits({ negativeMm: negative, positiveMm: positive });
     });
   }
 

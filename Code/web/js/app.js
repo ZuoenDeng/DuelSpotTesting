@@ -193,6 +193,7 @@ class AppController {
       startTest: () => this.startTest(),
       readMotionParams: () => this.readMotionParams(),
       writeMotionParams: (params) => this.writeMotionParams(params),
+      writeSoftLimits: (params) => this.writeSoftLimits(params),
       clearLogs: () => this.#log.clear(),
       toggleDrawer: (tab) => this.#drawer.toggle(tab),
       openTab: (tab) => this.#drawer.open(tab),
@@ -855,6 +856,26 @@ class AppController {
       const message = describeCommError(err);
       this.#appendLog('err', null, `写入运动参数失败：${message}`);
       this.#toast.show(`写入运动参数失败：${message}`);
+      return false;
+    }
+  }
+  /** 写入软限位（32 位参数，按每圈指令数与导程换算成指令数） */
+  async writeSoftLimits({ negativeMm, positiveMm }) {
+    if (!this.#stepper) return false;
+    const { pulsesPerRev, leadMm } = this.#store.get().calibration;
+    const negativeCounts = mmToCounts(negativeMm, { pulsesPerRev, leadMm });
+    const positiveCounts = mmToCounts(positiveMm, { pulsesPerRev, leadMm });
+    try {
+      await this.#stepper.writeU32(R.negativeSoftLimit, negativeCounts, { timeoutMs: 500, retries: 1 });
+      await this.#stepper.writeU32(R.positiveSoftLimit, positiveCounts, { timeoutMs: 500, retries: 1 });
+      this.#appendLog('info', null,
+        `已写入软限位：${negativeMm} mm (${negativeCounts}) ~ ${positiveMm} mm (${positiveCounts})`);
+      this.#toast.show('软限位已写入（需回零后生效）');
+      return true;
+    } catch (err) {
+      const message = describeCommError(err);
+      this.#appendLog('err', null, `写入软限位失败：${message}`);
+      this.#toast.show(`写入软限位失败：${message}`);
       return false;
     }
   }
