@@ -159,7 +159,7 @@ const afterRelease = await page.evaluate(() => ({
   busy: window.__cl257rApp.store.get().motion.busy,
   position: window.__cl257rApp.store.get().monitor?.feedbackPosition ?? null,
 }));
-check('长按上升进入连续运动', duringHold.busy === true && duringHold.message.includes('连续上升'), JSON.stringify(duringHold));
+check('长按上升进入连续运动', duringHold.busy === true && duringHold.message.includes('上升中'), JSON.stringify(duringHold));
 check('长按期间位置持续增加', (afterRelease.position ?? 0) > 200, JSON.stringify(afterRelease));
 check('松开后停止连续运动', afterRelease.busy === false, JSON.stringify(afterRelease));
 

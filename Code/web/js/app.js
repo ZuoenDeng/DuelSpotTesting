@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 16:22 · drain-fix';
+const APP_BUILD = '2026-12-13 16:40 · jog-hold+安全';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -99,6 +99,8 @@ class AppController {
   #testTimer = null;
   #jogActive = false;
   #jogTimer = null;
+  #collisionStop = false;
+  #safetyTimer = null;
   #failures = { stepper: 0, resistance: 0, weight: 0 };
   #skipUntil = { stepper: 0, resistance: 0, weight: 0 };
 
@@ -688,46 +690,109 @@ class AppController {
     }
     this.#motionBusy = true;
     this.#jogActive = true;
-    this.#setMotion({ busy: true, phase: 'moving', message: direction > 0 ? '连续上升中…（松开停止）' : '连续下降中…（松开停止）' });
+    this.#collisionStop = false;
+    this.#setMotion({
+      busy: true,
+      phase: 'moving',
+      message: direction > 0 ? '上升中…（松开立即停止）' : '下降中…（松开立即停止）',
+    });
+    this.#startSafetyWatch();
+    this.#jogTimer = setTimeout(() => this.jogStop(), PROCESS_DEFAULTS.jogMaxHoldMs);
     try {
-      const counts = mmToCounts(PROCESS_DEFAULTS.jogHoldTravelMm * direction, this.#countsParams());
-      await this.#stepper.startRelativeMove(counts, {
-        speed: PROCESS_DEFAULTS.jogSpeedRpm,
-        accel: PROCESS_DEFAULTS.accelMs,
-        decel: PROCESS_DEFAULTS.decelMs,
-        interrupt: true,
-      });
-      // 防松手丢失：超过最长按住时间自动停止
-      if (this.#jogTimer) clearTimeout(this.#jogTimer);
-      this.#jogTimer = setTimeout(() => this.jogStop(), PROCESS_DEFAULTS.jogMaxHoldMs);
+      // 按住期间按小段（默认 2 mm）连续进给；松开时立即停止，不再预置 10 mm 目标
+      while (this.#jogActive && !this.#collisionStop) {
+        const counts = mmToCounts(PROCESS_DEFAULTS.jogChunkMm * direction, this.#countsParams());
+        await this.#stepper.startRelativeMove(counts, {
+          speed: PROCESS_DEFAULTS.jogSpeedRpm,
+          accel: PROCESS_DEFAULTS.accelMs,
+          decel: PROCESS_DEFAULTS.decelMs,
+          interrupt: true,
+        });
+        await this.#stepper.waitInPosition({
+          timeoutMs: 5000,
+          pollMs: 60,
+          shouldStop: () => !this.#jogActive || this.#collisionStop,
+        });
+      }
     } catch (err) {
-      this.#motionBusy = false;
+      if (this.#jogActive && !this.#collisionStop) {
+        const message = describeCommError(err);
+        this.#appendLog('err', null, `连续运动失败：${message}`);
+        this.#toast.show(`连续运动失败：${message}`);
+      }
+    } finally {
       this.#jogActive = false;
-      const message = describeCommError(err);
-      this.#appendLog('err', null, `连续运动失败：${message}`);
-      this.#toast.show(`连续运动失败：${message}`);
+      this.#motionBusy = false;
+      if (this.#jogTimer) {
+        clearTimeout(this.#jogTimer);
+        this.#jogTimer = null;
+      }
+      this.#stopSafetyWatch();
       this.#setMotion({ busy: false, phase: 'idle', message: '' });
+      await this.#refreshAll(true);
     }
   }
 
-  /** 松开按钮：停止连续运动 */
+  /** 松开按钮：立即停止（控制字 Bit5） */
   async jogStop() {
+    this.#jogActive = false;
     if (this.#jogTimer) {
       clearTimeout(this.#jogTimer);
       this.#jogTimer = null;
     }
-    if (!this.#jogActive) return;
-    this.#jogActive = false;
+    if (!this.#stepper) return;
     try {
-      await this.#stepper?.stop();
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await this.#stepper.stop();
+      await sleep(120);
     } catch (err) {
       this.#appendLog('err', null, `停止连续运动失败：${describeCommError(err)}`);
     } finally {
+      this.#stopSafetyWatch();
       this.#motionBusy = false;
       this.#setMotion({ busy: false, phase: 'idle', message: '' });
       await this.#refreshAll(true);
     }
+  }
+
+  /* ------------------------------ 撞机/超载保护 ------------------------------ */
+
+  /** 运动期间周期性检查驱动器故障与测力值，超限立即急停 */
+  #startSafetyWatch() {
+    this.#stopSafetyWatch();
+    this.#safetyTimer = setInterval(async () => {
+      if (!this.#stepper || this.#collisionStop) return;
+      try {
+        const status = await this.#stepper.readStatus({ timeoutMs: 300, retries: 0 });
+        if (status.fault) {
+          this.#triggerCollision('驱动器报故障（状态字 Bit3）');
+          return;
+        }
+        if (this.#weight) {
+          const weight = await this.#weight.readWeight({ timeoutMs: 300, retries: 0 });
+          if (Math.abs(weight.kg) >= PROCESS_DEFAULTS.collisionForceKg) {
+            this.#triggerCollision(`测力 ${weight.kg.toFixed(2)} kg 超过安全阈值 ${PROCESS_DEFAULTS.collisionForceKg} kg`);
+          }
+        }
+      } catch {
+        // 单次读取失败忽略，下一周期继续
+      }
+    }, PROCESS_DEFAULTS.safetyPollMs);
+  }
+
+  #stopSafetyWatch() {
+    if (this.#safetyTimer) clearInterval(this.#safetyTimer);
+    this.#safetyTimer = null;
+  }
+
+  #triggerCollision(reason) {
+    if (this.#collisionStop) return;
+    this.#collisionStop = true;
+    this.#jogActive = false;
+    this.#motionBusy = false;
+    this.#appendLog('err', null, `撞机/超载保护：${reason}`);
+    this.#toast.show(`已急停：${reason}`, { duration: 4000 });
+    Promise.resolve(this.#stepper?.emergencyStop()).catch(() => {});
+    this.#setMotion({ busy: false, phase: 'idle', message: `保护停止：${reason}` });
   }
 
   async #moveRelative(mm, label) {
@@ -932,6 +997,8 @@ class AppController {
     }
 
     this.#motionBusy = true;
+    this.#collisionStop = false;
+    this.#startSafetyWatch();
     this.#setTest({ phase: 'moving', message: `压接中…（目标 ${travelMm.toFixed(2)} mm）`, pass: null, pressureKg: null, resistanceOhm: null });
     this.#appendLog('info', null, `开始测试：行程 ${travelMm.toFixed(2)} mm，受力 ${forceKg.toFixed(3)} kg，保持 ${holdSec.toFixed(1)} 秒`);
 
@@ -1000,6 +1067,7 @@ class AppController {
         // 复位失败保留原状态
       }
     } finally {
+      this.#stopSafetyWatch();
       this.#motionBusy = false;
       this.#setMotion({ busy: false, phase: 'idle', message: '' });
       if (this.#testTimer) {
