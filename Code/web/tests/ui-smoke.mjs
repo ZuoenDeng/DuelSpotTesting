@@ -84,9 +84,12 @@ const extrasUi = await page.evaluate(() => ({
   eStop: !!document.getElementById('btnEStop'),
   motionSpeed: !!document.getElementById('motionSpeed'),
   motionRead: !!document.getElementById('btnReadMotion'),
+  stepSelect: !!document.getElementById('stepSelect'),
+  stepOptions: document.getElementById('stepSelect')?.options.length ?? 0,
 }));
 check('主界面有急停按钮', extrasUi.eStop);
 check('设备页有运动参数读写入口', extrasUi.motionSpeed && extrasUi.motionRead);
+check('主界面有步长选择（0.01~10 mm）', extrasUi.stepSelect && extrasUi.stepOptions === 8);
 
 const motorCard = await page.evaluate(() => ({
   count: document.querySelectorAll('.motor-btns button').length,

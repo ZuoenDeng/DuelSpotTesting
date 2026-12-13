@@ -1,4 +1,4 @@
-/* =========================================================================
+﻿/* =========================================================================
    双点毛细管压接及电阻检测工装 — 平板 UI
    设计画布 1024×600，运行时按窗口尺寸整体缩放。
    ========================================================================= */
@@ -346,3 +346,10 @@ tbody tr.row-fail td { background: #FDF3F3; color: #B33A3A; }
 .modal-item-title { font-size: 12px; font-weight: 600; color: #16233A; }
 .modal-item-tip { font-size: 11px; color: #7A879C; margin-top: 4px; line-height: 1.5; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+/* ===== 电机调节：步长选择 ===== */
+.step-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.step-label { font-size: 11px; color: #7A879C; }
+.step-select {
+  flex: 1; height: 26px; border-radius: 6px; border: 1px solid #D7DEE8;
+  background: #F4F7FB; color: #16233A; font-size: 12px; padding: 0 6px;
+}

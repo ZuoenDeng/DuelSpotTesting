@@ -53,11 +53,12 @@ export class MainView {
 
     // ---- 行程设置：归零 / 进量 ----
     $('#btnZero')?.addEventListener('click', () => actions()?.zeroAxis());
-    $('#btnTravel')?.addEventListener('click', () => actions()?.adjustTravel(0.1));
+    $('#btnTravel')?.addEventListener('click', () => actions()?.adjustTravel());
 
     // ---- 电机调节：上升 / 下降（短按一步、长按连续、松开停止）----
     bindHoldJog($('#btnMotorUp'), 1, actions);
     bindHoldJog($('#btnMotorDown'), -1, actions);
+    $('#stepSelect')?.addEventListener('change', (event) => actions()?.setStepMm(Number(event.target.value)));
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') actions()?.stopMotion();
     });
@@ -117,6 +118,12 @@ export class MainView {
     setText($('#forceVal'), Number(process.forceKg).toFixed(3));
     setText($('#holdVal'), Number(process.holdSec).toFixed(1));
     setText($('#metaSeq'), nextSeqText(state.records));
+
+    // 步长下拉：跟随状态（切换时避免打断用户操作）
+    const stepSelect = $('#stepSelect');
+    if (stepSelect && document.activeElement !== stepSelect) {
+      stepSelect.value = String(process.stepMm ?? 0.1);
+    }
 
     this.#renderRecords(state.records ?? []);
     this.#renderLiveValues();

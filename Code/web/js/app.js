@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 16:55 · 连续点动';
+const APP_BUILD = '2026-12-13 17:00 · 步长可选';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -179,6 +179,7 @@ class AppController {
       setCalibration: (patch) => this.setCalibration(patch),
       // 工艺参数
       adjustTravel: (delta) => this.adjustTravel(delta),
+      setStepMm: (value) => this.setStepMm(value),
       adjustForce: (delta) => this.adjustForce(delta),
       adjustHold: (delta) => this.adjustHold(delta),
       saveConditions: () => this.saveConditions(),
@@ -594,10 +595,22 @@ class AppController {
     return { pulsesPerRev: calibration.pulsesPerRev, leadMm: calibration.leadMm };
   }
 
+  /** 当前步长（mm） */
+  #stepMm() {
+    const value = Number(this.#store.get().process.stepMm);
+    return Number.isFinite(value) && value > 0 ? value : 0.1;
+  }
+
+  setStepMm(value) {
+    const step = Math.max(0.01, Math.min(10, Number(value) || 0.1));
+    this.#store.patch({ process: { ...this.#store.get().process, stepMm: step } });
+    this.#persist();
+  }
+
   adjustTravel(delta) {
     const process = this.#store.get().process;
     const travelMm = Math.max(0, Math.min(PROCESS_DEFAULTS.maxTravelMm,
-      Math.round((process.travelMm + delta) * 100) / 100));
+      Math.round((process.travelMm + (delta ?? this.#stepMm())) * 1000) / 1000));
     this.#store.patch({ process: { ...process, travelMm } });
     this.#persist();
   }
@@ -677,7 +690,8 @@ class AppController {
 
   async jog(direction) {
     if (!this.#ensureMotionReady()) return;
-    const mm = PROCESS_DEFAULTS.travelStepMm * (direction > 0 ? 1 : -1);
+    const step = this.#stepMm();
+    const mm = step * (direction > 0 ? 1 : -1);
     await this.#moveRelative(mm, direction > 0 ? `上升 ${PROCESS_DEFAULTS.travelStepMm} mm` : `下降 ${PROCESS_DEFAULTS.travelStepMm} mm`);
   }
 
@@ -701,7 +715,8 @@ class AppController {
     try {
       // 按住期间按小段（默认 2 mm）连续进给；松开时立即停止，不再预置 10 mm 目标
       while (this.#jogActive && !this.#collisionStop) {
-        const counts = mmToCounts(PROCESS_DEFAULTS.jogChunkMm * direction, this.#countsParams());
+        const chunk = Math.max(this.#stepMm(), 0.5);
+        const counts = mmToCounts(chunk * direction, this.#countsParams());
         await this.#stepper.startRelativeMove(counts, {
           speed: PROCESS_DEFAULTS.jogSpeedRpm,
           accel: PROCESS_DEFAULTS.accelMs,
@@ -1225,6 +1240,7 @@ class AppController {
         travelMm: process.travelMm,
         forceKg: process.forceKg,
         holdSec: process.holdSec,
+        stepMm: process.stepMm,
       },
     });
   }
@@ -1289,6 +1305,7 @@ async function bootstrap() {
       travelMm: Number(settings.process?.travelMm) || 0,
       forceKg: Number(settings.process?.forceKg) || 0,
       holdSec: Number(settings.process?.holdSec) || 0,
+      stepMm: Number(settings.process?.stepMm) || 0.1,
     },
     motion: { busy: false, phase: 'idle', message: '' },
     testRun: { phase: 'idle', message: '', pass: null, pressureKg: null, resistanceOhm: null },
