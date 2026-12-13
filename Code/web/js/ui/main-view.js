@@ -68,6 +68,7 @@ export class MainView {
     // ---- 受力设置 ----
     $('#btnForceUp')?.addEventListener('click', () => actions()?.adjustForce(0.01));
     $('#btnForceDown')?.addEventListener('click', () => actions()?.adjustForce(-0.01));
+    $('#btnForceZero')?.addEventListener('click', () => actions()?.zeroForce());
 
     // ---- 保持时间 ----
     $('#btnHoldAdd')?.addEventListener('click', () => actions()?.adjustHold(0.1));
@@ -113,6 +114,7 @@ export class MainView {
   render(state) {
     this.#state = { ...this.#state, ...state };
     const process = state.process ?? this.#state.process;
+    setText($('#travelTag'), `步进 ${process.stepMm ?? 0.1} mm / 次`);
     const travelInput = $('#travelInput');
     if (travelInput && document.activeElement !== travelInput) {
       travelInput.value = Number(process.travelMm).toFixed(2);

@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 18:30 · 无零位·相对复位';
+const APP_BUILD = '2026-12-13 18:40 · 布局调整';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -183,6 +183,7 @@ class AppController {
       setTravel: (value) => this.setTravelValue(value),
       stepTravel: (sign) => this.adjustTravel(sign * this.#stepMm()),
       adjustForce: (delta) => this.adjustForce(delta),
+      zeroForce: () => this.setForceValue(0),
       adjustHold: (delta) => this.adjustHold(delta),
       saveConditions: () => this.saveConditions(),
       browseRecords: () => this.browseRecords(),
@@ -626,6 +627,12 @@ class AppController {
     this.#persist();
   }
 
+  /** 直接设定受力（0~50 kg） */
+  setForceValue(value) {
+    const forceKg = Math.max(0, Math.min(50, Math.round((Number(value) || 0) * 1000) / 1000));
+    this.#store.patch({ process: { ...this.#store.get().process, forceKg } });
+    this.#persist();
+  }
   adjustForce(delta) {
     const process = this.#store.get().process;
     const forceKg = Math.max(0, Math.min(50, Math.round((process.forceKg + delta) * 1000) / 1000));
