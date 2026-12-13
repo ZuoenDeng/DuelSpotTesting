@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 17:40 · 步长≤5mm/长按5mm·s⁻¹';
+const APP_BUILD = '2026-12-13 17:50 · 速度=步长';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -717,7 +717,9 @@ class AppController {
       // 不重发目标（避免顿挫），松开时由 jogStop 发停止。
       const { leadMm } = this.#store.get().calibration;
       const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
-      const speedRpm = Math.max(1, Math.round((PROCESS_DEFAULTS.jogSpeedMmPerSec * 60) / lead));
+      // 长按速度 = 当前步长（mm/s）；受驱动器最低 1 rpm 限制（导程 4 mm 时约 0.067 mm/s）
+      const targetMmPerSec = this.#stepMm();
+      const speedRpm = Math.max(1, Math.round((targetMmPerSec * 60) / lead));
       const counts = mmToCounts(PROCESS_DEFAULTS.jogTravelMm * direction, this.#countsParams());
       await this.#stepper.setPositioningParams(
         { speed: speedRpm, decel: PROCESS_DEFAULTS.jogDecelMs },

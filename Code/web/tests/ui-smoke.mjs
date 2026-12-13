@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 浏览器 UI 冒烟测试（可选工具，需要 puppeteer-core + 本机 Chrome/Edge）。
  *
  * 用法：
@@ -146,7 +146,9 @@ await page.screenshot({ path: path.join(SHOT_DIR, '03-已连接.png') });
 await page.click('#drawerClose');
 await sleep(300);
 
-// 长按「上升」：连续运动，松开停止
+// 长按「上升」：连续运动，松开停止（先把步长设为 5 mm，速度 = 5 mm/s）
+await page.select('#stepSelect', '5');
+await sleep(150);
 const upHandle = await page.$('#btnMotorUp');
 const upBox = await upHandle.boundingBox();
 await page.mouse.move(upBox.x + upBox.width / 2, upBox.y + upBox.height / 2);
@@ -174,6 +176,10 @@ const homedState = await page.evaluate(() => ({
   homingDone: window.__cl257rApp.store.get().monitor?.status?.homingDone,
 }));
 check('归零后位置回到 0', homedState.position === 0, JSON.stringify(homedState));
+
+// 把步长调回 0.1 mm，短按应为 25 指令
+await page.select('#stepSelect', '0.1');
+await sleep(200);
 
 // 短按「上升」：走一步 0.1 mm（25 指令）
 await page.click('#btnMotorUp');
