@@ -1,4 +1,4 @@
-/*
+﻿/*
  * 安卓原生串口（/dev/ttyS*）访问：termios 配置 + select 超时读。
  * 对应 Kotlin 侧 com.duelspot.stepper.transport.serial.NativeSerialPort。
  */
@@ -191,6 +191,16 @@ Java_com_duelspot_stepper_transport_serial_NativeSerialPort_write(
 }
 
 /** 查询当前 RS485 配置：返回 flags，-1 表示内核不支持 */
+/** 手动控制 RTS（有的板子用 RTS 做 485 方向脚，内核不支持 TIOCSRS485 时的兜底） */
+JNIEXPORT jint JNICALL
+Java_com_duelspot_stepper_transport_serial_NativeSerialPort_setRts(
+        JNIEnv *env, jclass clazz, jobject fileDescriptor, jint on) {
+    int fd = get_fd(env, fileDescriptor);
+    if (fd < 0) return -1;
+    int flag = TIOCM_RTS;
+    int request = on ? TIOCMBIS : TIOCMBIC;
+    return ioctl(fd, request, &flag) == 0 ? 0 : -1;
+}
 JNIEXPORT jint JNICALL
 Java_com_duelspot_stepper_transport_serial_NativeSerialPort_queryRs485(
         JNIEnv *env, jclass clazz, jobject fileDescriptor) {

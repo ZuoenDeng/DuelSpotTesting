@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -152,9 +152,10 @@ private suspend fun runDiagnostics(onProgress: (String) -> Unit): String = withC
     builder.appendLine()
 
     // 端口 × RS485 模式 × 从站
-    val modes = listOf(0, 1, 2, -1)
+    val modes = listOf(0, 1, 2, -1, SerialDiagnostics.MODE_MANUAL_RTS)
     val slaves = listOf(3, 2, 1)
     var anyResponse = false
+    var anyEcho = false
     for (path in nodes) {
         builder.appendLine("== $path ==")
         for (mode in modes) {
@@ -171,18 +172,27 @@ private suspend fun runDiagnostics(onProgress: (String) -> Unit): String = withC
                     timeoutMs = 250,
                 )
                 val head = "  [${SerialDiagnostics.describeMode(mode)}] 站号 $slave"
-                if (!result.opened) {
-                    lines.appendLine("$head → 打开失败：${result.error}")
-                } else if (result.responseHex.isNotBlank()) {
-                    modeHasResponse = true
-                    anyResponse = true
-                    lines.appendLine(
-                        "$head → 收到 ${result.responseHex}（${"%.1f".format(result.rttMs)} ms，RS485 flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}）",
+                if (result.echoSeen) anyEcho = true
+                when {
+                    !result.opened -> lines.appendLine("$head → 打开失败：${result.error}")
+                    result.responseHex.isNotBlank() -> {
+                        modeHasResponse = true
+                        anyResponse = true
+                        lines.appendLine(
+                            "$head → 收到应答 ${result.responseHex}（${"%.1f".format(result.rttMs)} ms，flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}）",
+                        )
+                    }
+                    result.echoSeen -> lines.appendLine(
+                        "$head → 无应答，但收到本机回显（发送通路正常；flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}）" +
+                            "RX=${result.rawHex}",
                     )
-                    lines.appendLine("      TX ${result.requestHex}")
-                } else {
-                    lines.appendLine(
-                        "$head → 无应答（RS485 flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}）${if (result.error.isNotBlank()) " 错误：" + result.error else ""}",
+                    result.rawHex.isNotBlank() -> lines.appendLine(
+                        "$head → 无有效应答（flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}）RX=${result.rawHex}" +
+                            (if (result.error.isNotBlank()) " 错误：${result.error}" else ""),
+                    )
+                    else -> lines.appendLine(
+                        "$head → 无任何字节（flags=${SerialDiagnostics.describeFlags(result.rs485Flags)}；TX=${result.requestHex}）" +
+                            (if (result.error.isNotBlank()) " 错误：${result.error}" else ""),
                     )
                 }
             }
@@ -196,11 +206,20 @@ private suspend fun runDiagnostics(onProgress: (String) -> Unit): String = withC
     }
 
     builder.appendLine("== 结论 ==")
-    if (!anyResponse) {
-        builder.appendLine("所有端口、所有 RS485 模式下均无应答。")
-        builder.appendLine("请检查：485 A/B 是否接反、三台设备是否上电、平板是否需要拨码切换到 RS485。")
-    } else {
-        builder.appendLine("有端口/模式收到应答，请优先使用该端口与模式连接。")
+    when {
+        anyResponse -> builder.appendLine("✅ 有端口/模式收到应答，请优先使用该端口与模式连接。")
+        anyEcho -> {
+            builder.appendLine("⚠ 有端口能收到本机回显：发送通路正常，但设备没有应答。")
+            builder.appendLine("   请检查：A/B 是否接反、设备是否上电、站号/波特率是否与设备一致、总线是否接了终端电阻。")
+        }
+        else -> {
+            builder.appendLine("❌ 所有端口都没有任何回显字节：发送通路未打通。")
+            builder.appendLine("   常见原因：")
+            builder.appendLine("   1) 该组 ttyS 不是 485 口（板上可能另有 485 端子/拨码开关，切到 485）")
+            builder.appendLine("   2) 485 方向脚由 GPIO 控制，内核不支持 TIOCSRS485 且 RTS 也不是方向脚")
+            builder.appendLine("   3) 端口被配置成 RS232（电平不同，485 设备收不到）")
+            builder.appendLine("   4) 线接错端子（A/B 接在 232 的 TX/RX 上）")
+        }
     }
     builder.toString()
 }
