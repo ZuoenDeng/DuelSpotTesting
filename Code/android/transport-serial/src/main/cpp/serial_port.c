@@ -7,8 +7,28 @@
 #include <unistd.h>
 #include <termios.h>
 #include <sys/select.h>
+#include <sys/ioctl.h>
+#include <linux/serial.h>
 #include <errno.h>
 #include <string.h>
+
+/**
+ * 尝试把串口切到 RS485 模式（很多工业平板的 485 收发器依赖驱动做方向控制）。
+ * 内核不支持时忽略，退回普通串口行为。
+ */
+static void try_enable_rs485(int fd) {
+    struct serial_rs485 rs485;
+    memset(&rs485, 0, sizeof(rs485));
+
+    /* 先按“发送时拉 RTS”的常见接法开启 */
+    rs485.flags = SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND;
+    if (ioctl(fd, TIOCSRS485, &rs485) == 0) return;
+
+    /* 再试仅启用（方向由驱动/硬件自动控制） */
+    memset(&rs485, 0, sizeof(rs485));
+    rs485.flags = SER_RS485_ENABLED;
+    ioctl(fd, TIOCSRS485, &rs485);
+}
 
 static speed_t baud_to_speed(jint baudrate) {
     switch (baudrate) {
@@ -85,6 +105,7 @@ Java_com_duelspot_stepper_transport_serial_NativeSerialPort_open(
         close(fd);
         return NULL;
     }
+    try_enable_rs485(fd);
     tcflush(fd, TCIOFLUSH);
 
     jclass fdClass = (*env)->FindClass(env, "java/io/FileDescriptor");

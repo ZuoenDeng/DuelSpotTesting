@@ -158,6 +158,8 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
             ) { Text("断开") }
         }
         Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { viewModel.probeAllPorts() }) { Text("逐个端口探测（找 485 口）") }
+        Spacer(Modifier.height(6.dp))
         Text(
             "状态：${state.connText}｜${AppConfig.BAUD_RATE} 8N1｜${AppConfig.FRAME_GAP_MS} ms 帧间隔",
             fontSize = 11.sp,
