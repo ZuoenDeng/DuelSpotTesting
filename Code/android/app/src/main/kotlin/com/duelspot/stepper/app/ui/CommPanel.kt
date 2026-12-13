@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app.ui
+﻿package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +67,7 @@ fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
+                .fillMaxWidth(0.9f)
                 .width(520.dp)
                 .background(Color.White),
         ) {

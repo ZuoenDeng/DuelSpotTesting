@@ -3,7 +3,7 @@
 最终交付形态：双点毛细管压接及电阻检测工装的安卓平板 App。
 当前实现 **第 1 步：RS485 连接 CL257R-ABZ 步进驱动器**（连接、自检、监控、日志、读参数、站号扫描）。
 
-> **已实际编译通过（2026-12-13）**：`app-debug.apk` 9.3 MB（v0.2.0），debug 签名，
+> **已实际编译通过（2026-12-13）**：`app-debug.apk` 9.3 MB（v0.2.1），debug 签名，
 > ABI：arm64-v8a / armeabi-v7a / x86_64；`minSdk 24`、`targetSdk 34`，可直接装到 Android 11 平板。
 > 目标机限制：**Android 11、2 GB 内存** —— 界面无大图、Compose 单 Activity，运行占用较低。
 

@@ -1,10 +1,12 @@
-package com.duelspot.stepper.app.ui
+﻿package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -79,13 +82,25 @@ fun MainScreen(viewModel: CommViewModel) {
     }
 
     Box(Modifier.fillMaxSize().background(PageBackground)) {
-        Column(Modifier.fillMaxSize().padding(12.dp)) {
-            TopBar(state) { showDrawer = true }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LeftColumn(state, viewModel) { showRecords = true }
-                MiddleColumn(state, viewModel, Modifier.weight(1f))
-                RightColumn(state) { showRecords = true }
+        // 1024×600 设计画布：按屏幕 dp 尺寸等比缩放，保证平板/不同密度下布局一致
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val scale = minOf(maxWidth.value / 1024f, maxHeight.value / 600f)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(1024.dp, 600.dp)
+                        .graphicsLayer(scaleX = scale, scaleY = scale),
+                ) {
+                    Column(Modifier.fillMaxSize().padding(12.dp)) {
+                        TopBar(state) { showDrawer = true }
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LeftColumn(state, viewModel) { showRecords = true }
+                            MiddleColumn(state, viewModel, Modifier.weight(1f))
+                            RightColumn(state) { showRecords = true }
+                        }
+                    }
+                }
             }
         }
 
@@ -157,6 +172,7 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier
+                    .clickable { onOpenComm() }
                     .border(1.dp, BorderColor, RoundedCornerShape(50))
                     .background(Color.White, RoundedCornerShape(50))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -187,7 +203,7 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit) {
 
 @Composable
 private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () -> Unit) {
-    Column(Modifier.width(360.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.width(320.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             shape = RoundedCornerShape(10.dp),
@@ -314,14 +330,14 @@ private fun SquareButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HoldJogButton("▲ 上升", 1, viewModel, Modifier.weight(1f))
             Button(
                 onClick = { viewModel.stopAll() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFCEBEB), contentColor = ErrorRed),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.width(90.dp).height(52.dp),
-            ) { Text("停止") }
+                modifier = Modifier.weight(1f).height(52.dp),
+            ) { Text("停止", fontSize = 15.sp) }
             HoldJogButton("下降 ▼", -1, viewModel, Modifier.weight(1f))
         }
 
@@ -390,7 +406,7 @@ private fun HoldJogButton(label: String, direction: Int, viewModel: CommViewMode
                     },
                 )
             },
-    ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
 }
 
 @Composable
@@ -454,7 +470,7 @@ private fun RightColumn(state: UiState, onBrowse: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.width(380.dp).fillMaxHeight(),
+        modifier = Modifier.width(350.dp).fillMaxHeight(),
     ) {
         Column(Modifier.padding(12.dp)) {
             Text("测试数据记录", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
