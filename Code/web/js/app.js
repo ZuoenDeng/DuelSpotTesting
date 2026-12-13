@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 17:30 · 长按10mm/s';
+const APP_BUILD = '2026-12-13 17:40 · 步长≤5mm/长按5mm·s⁻¹';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -602,7 +602,7 @@ class AppController {
   }
 
   setStepMm(value) {
-    const step = Math.max(0.01, Math.min(10, Number(value) || 0.1));
+    const step = Math.max(0.01, Math.min(5, Number(value) || 0.1));
     this.#store.patch({ process: { ...this.#store.get().process, stepMm: step } });
     this.#persist();
   }
