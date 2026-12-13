@@ -67,7 +67,7 @@ html, body {
 .num-box {
   flex: 1; height: 46px;
   background: #F4F7FB; border: 1px solid #DCE4EF; border-radius: 10px;
-  display: flex; align-items: center; justify-content: center; gap: 8px;
+  display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px;
 }
 .num-box .num { font-size: 24px; font-weight: 700; color: #16233A; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
 .num-box .unit { font-size: 13px; color: #7A879C; }
@@ -358,7 +358,7 @@ tbody tr.row-fail td { background: #FDF3F3; color: #B33A3A; }
 }
 /* ===== 行程数值：可直接输入 + 减量 ===== */
 .num-input {
-  width: 100%; border: none; background: transparent; text-align: center;
+  flex: 1 1 0%; width: 0; min-width: 0; border: none; background: transparent; text-align: center;
   font-size: 24px; font-weight: 700; color: #16233A; font-family: inherit;
   outline: none; padding: 0; -moz-appearance: textfield;
 }

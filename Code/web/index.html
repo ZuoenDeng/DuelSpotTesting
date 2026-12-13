@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -48,7 +48,7 @@
           <div class="ctrl-row">
             <button class="btn btn-side" id="btnForceZero" type="button">归零</button>
             <button class="btn btn-side" id="btnForceDown" type="button">减</button>
-            <div class="num-box"><span class="num" id="forceVal">0.00</span><span class="unit">kg</span></div>
+            <div class="num-box"><input class="num-input" id="forceInput" type="number" min="0" max="50" step="0.01" value="0.00"><span class="unit">kg</span></div>
             <button class="btn btn-side" id="btnForceUp" type="button">加</button>
           </div>
         </div>
@@ -58,7 +58,7 @@
           <div class="ctrl-row">
             <button class="btn btn-side" id="btnHoldZero" type="button">归零</button>
             <button class="btn btn-side" id="btnHoldSub" type="button">减</button>
-            <div class="num-box"><span class="num" id="holdVal">0.0</span><span class="unit">秒</span></div>
+            <div class="num-box"><input class="num-input" id="holdInput" type="number" min="0" max="99.9" step="0.1" value="0.0"><span class="unit">秒</span></div>
             <button class="btn btn-side" id="btnHoldAdd" type="button">加</button>
           </div>
         </div>

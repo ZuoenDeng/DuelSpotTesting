@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 浏览器 UI 冒烟测试（可选工具，需要 puppeteer-core + 本机 Chrome/Edge）。
  *
  * 用法：
@@ -88,10 +88,14 @@ const extrasUi = await page.evaluate(() => ({
   motionRead: !!document.getElementById('btnReadMotion'),
   stepSelect: !!document.getElementById('stepSelect'),
   stepOptions: document.getElementById('stepSelect')?.options.length ?? 0,
+  forceInput: document.getElementById('forceInput')?.tagName ?? '',
+  holdInput: document.getElementById('holdInput')?.tagName ?? '',
 }));
 check('主界面有急停按钮', extrasUi.eStop);
 check('设备页有运动参数读写入口', extrasUi.motionSpeed && extrasUi.motionRead);
 check('主界面有步长选择（0.01~5 mm）', extrasUi.stepSelect && extrasUi.stepOptions === 7);
+check('受力值支持键盘输入', extrasUi.forceInput === 'INPUT');
+check('保持时间支持键盘输入', extrasUi.holdInput === 'INPUT');
 
 const motorCard = await page.evaluate(() => ({
   count: document.querySelectorAll('.motor-btns button').length,

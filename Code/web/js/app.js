@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 19:20 · 状态卡优化';
+const APP_BUILD = '2026-12-13 19:30 · 数值可输入';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -184,6 +184,8 @@ class AppController {
       stepTravel: (sign) => this.adjustTravel(sign * this.#stepMm()),
       adjustForce: (delta) => this.adjustForce(delta),
       zeroForce: () => this.setForceValue(0),
+      setForce: (value) => this.setForceValue(value),
+      setHold: (value) => this.setHoldValue(value),
       adjustHold: (delta) => this.adjustHold(delta),
       zeroHold: () => this.setHoldValue(0),
       saveConditions: () => this.saveConditions(),

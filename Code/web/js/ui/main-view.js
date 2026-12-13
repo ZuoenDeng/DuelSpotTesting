@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -75,6 +75,19 @@ export class MainView {
     $('#btnHoldSub')?.addEventListener('click', () => actions()?.adjustHold(-0.1));
     $('#btnHoldZero')?.addEventListener('click', () => actions()?.zeroHold());
 
+    // 受力 / 保持时间：支持键盘直接输入
+    $('#forceInput')?.addEventListener('change', (event) => actions()?.setForce(Number(event.target.value)));
+    $('#holdInput')?.addEventListener('change', (event) => actions()?.setHold(Number(event.target.value)));
+
+    // 输入完成：回车收起键盘；点击其他区域也收起
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && event.target !== active) active.blur();
+    });
+
     // ---- 操作区 ----
     $('#btnSave')?.addEventListener('click', () => actions()?.saveConditions());
     $('#btnBrowse')?.addEventListener('click', () => actions()?.browseRecords());
@@ -120,8 +133,14 @@ export class MainView {
     if (travelInput && document.activeElement !== travelInput) {
       travelInput.value = Number(process.travelMm).toFixed(2);
     }
-    setText($('#forceVal'), Number(process.forceKg).toFixed(2));
-    setText($('#holdVal'), Number(process.holdSec).toFixed(1));
+    const forceInput = $('#forceInput');
+    if (forceInput && document.activeElement !== forceInput) {
+      forceInput.value = Number(process.forceKg).toFixed(2);
+    }
+    const holdInput = $('#holdInput');
+    if (holdInput && document.activeElement !== holdInput) {
+      holdInput.value = Number(process.holdSec).toFixed(1);
+    }
     setText($('#metaSeq'), nextSeqText(state.records));
 
     // 步长下拉：跟随状态（切换时避免打断用户操作）
