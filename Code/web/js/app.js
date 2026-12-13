@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 16:45 · 压力保护单向';
+const APP_BUILD = '2026-12-13 16:55 · 连续点动';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -713,6 +713,7 @@ class AppController {
           pollMs: 60,
           shouldStop: () => !this.#jogActive || this.#collisionStop,
         });
+        // 循环内不再做完整轮询，避免每段之间空转 300 ms；结束时统一刷新一次
       }
     } catch (err) {
       if (this.#jogActive && !this.#collisionStop) {

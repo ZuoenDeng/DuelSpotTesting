@@ -25,7 +25,7 @@ export const PROCESS_DEFAULTS = Object.freeze({
   /** 长按连续运动单次下发的行程（mm）与速度（rpm），以及最长保持时间（防松手丢失） */
   jogChunkMm: 2,
   jogSpeedRpm: 60,
-  jogMaxHoldMs: 5000,
+  jogMaxHoldMs: 15000,
   /** 撞机/超载保护：运动过程中【正压力】超过该值立即急停（负值=未接触/回程，不触发） */
   collisionForceKg: 5.0,
   safetyPollMs: 250,
