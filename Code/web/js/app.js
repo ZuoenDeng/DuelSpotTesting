@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 17:00 · 步长可选';
+const APP_BUILD = '2026-12-13 17:20 · 长按连续';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -713,9 +713,10 @@ class AppController {
     this.#startSafetyWatch();
     this.#jogTimer = setTimeout(() => this.jogStop(), PROCESS_DEFAULTS.jogMaxHoldMs);
     try {
-      // 按住期间按小段（默认 2 mm）连续进给；松开时立即停止，不再预置 10 mm 目标
+      // 按住期间连续进给：不等到位，每 80 ms 用 interrupt 重下一个小目标，
+      // 驱动器保持连续运动（不会每段停一下），松开立即停止。
+      const chunk = Math.max(this.#stepMm(), 0.5);
       while (this.#jogActive && !this.#collisionStop) {
-        const chunk = Math.max(this.#stepMm(), 0.5);
         const counts = mmToCounts(chunk * direction, this.#countsParams());
         await this.#stepper.startRelativeMove(counts, {
           speed: PROCESS_DEFAULTS.jogSpeedRpm,
@@ -723,12 +724,7 @@ class AppController {
           decel: PROCESS_DEFAULTS.decelMs,
           interrupt: true,
         });
-        await this.#stepper.waitInPosition({
-          timeoutMs: 5000,
-          pollMs: 60,
-          shouldStop: () => !this.#jogActive || this.#collisionStop,
-        });
-        // 循环内不再做完整轮询，避免每段之间空转 300 ms；结束时统一刷新一次
+        await sleep(PROCESS_DEFAULTS.jogRepeatMs);
       }
     } catch (err) {
       if (this.#jogActive && !this.#collisionStop) {

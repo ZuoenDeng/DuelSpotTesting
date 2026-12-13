@@ -24,6 +24,8 @@ export const PROCESS_DEFAULTS = Object.freeze({
   jogLongPressDelayMs: 350,
   /** 长按连续运动单次下发的行程（mm）与速度（rpm），以及最长保持时间（防松手丢失） */
   jogChunkMm: 2,
+  /** 长按期间重下目标的间隔（ms）；应小于走完一段的时间以保持连续 */
+  jogRepeatMs: 80,
   jogSpeedRpm: 60,
   jogMaxHoldMs: 15000,
   /** 撞机/超载保护：运动过程中【正压力】超过该值立即急停（负值=未接触/回程，不触发） */
