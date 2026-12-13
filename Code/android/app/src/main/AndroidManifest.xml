@@ -7,6 +7,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.DuelSpotStepper">
 
+        <activity android:name=".DiagActivity" android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

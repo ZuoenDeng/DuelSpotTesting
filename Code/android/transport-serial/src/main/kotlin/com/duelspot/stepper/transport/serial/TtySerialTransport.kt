@@ -23,6 +23,8 @@ import java.io.FileDescriptor
  */
 class TtySerialTransport(
     private val nodePath: String = "",
+    /** RS485 模式：-1 自动 / 0 关闭 / 1 ENABLED / 2 ENABLED|RTS_ON_SEND */
+    var rs485Mode: Int = -1,
 ) : SerialTransport {
 
     private var fileDescriptor: FileDescriptor? = null
@@ -60,6 +62,7 @@ class TtySerialTransport(
                 com.duelspot.stepper.core.modbus.SerialParity.ODD -> 2
             },
             config.stopBits,
+            rs485Mode,
         ) ?: throw TransportException(
             "打开串口失败：$path（请确认节点存在且已 chmod 666，可用 adb shell ls -l $path 检查）",
         )

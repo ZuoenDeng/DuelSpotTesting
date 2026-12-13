@@ -21,7 +21,11 @@ internal object NativeSerialPort {
         dataBits: Int,
         parity: Int,
         stopBits: Int,
+        rs485Mode: Int,
     ): FileDescriptor?
+
+    /** @return 当前 RS485 flags；-1 = 内核不支持 */
+    external fun queryRs485(fileDescriptor: FileDescriptor): Int
 
     /** @return 读到字节数；0 = 超时；-1 = 错误 */
     external fun read(fileDescriptor: FileDescriptor, buffer: ByteArray, timeoutMs: Int): Int

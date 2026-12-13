@@ -32,9 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.Intent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -159,6 +161,9 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
         }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { viewModel.probeAllPorts() }) { Text("逐个端口探测（找 485 口）") }
+        val context = LocalContext.current
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.DiagActivity::class.java)) }) { Text("串口诊断（生成报告）") }
         Spacer(Modifier.height(6.dp))
         Text(
             "状态：${state.connText}｜${AppConfig.BAUD_RATE} 8N1｜${AppConfig.FRAME_GAP_MS} ms 帧间隔",

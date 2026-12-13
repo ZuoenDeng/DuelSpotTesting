@@ -13,21 +13,37 @@
 #include <string.h>
 
 /**
- * 尝试把串口切到 RS485 模式（很多工业平板的 485 收发器依赖驱动做方向控制）。
- * 内核不支持时忽略，退回普通串口行为。
+ * 设置 RS485 模式：
+ *   -1 = 自动（先 RTS_ON_SEND，再仅 ENABLED）
+ *    0 = 不启用（普通串口）
+ *    1 = ENABLED（方向由驱动自动控制）
+ *    2 = ENABLED | RTS_ON_SEND（发送时拉 RTS）
+ * 返回 0 成功，-1 表示内核不支持。
  */
-static void try_enable_rs485(int fd) {
+static int set_rs485_mode(int fd, int mode) {
     struct serial_rs485 rs485;
+
+    if (mode == 0) {
+        memset(&rs485, 0, sizeof(rs485));
+        return ioctl(fd, TIOCSRS485, &rs485) == 0 ? 0 : -1;
+    }
+
     memset(&rs485, 0, sizeof(rs485));
+    if (mode == 2) {
+        rs485.flags = SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND;
+        return ioctl(fd, TIOCSRS485, &rs485) == 0 ? 0 : -1;
+    }
+    if (mode == 1) {
+        rs485.flags = SER_RS485_ENABLED;
+        return ioctl(fd, TIOCSRS485, &rs485) == 0 ? 0 : -1;
+    }
 
-    /* 先按“发送时拉 RTS”的常见接法开启 */
+    /* 自动模式 */
     rs485.flags = SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND;
-    if (ioctl(fd, TIOCSRS485, &rs485) == 0) return;
-
-    /* 再试仅启用（方向由驱动/硬件自动控制） */
+    if (ioctl(fd, TIOCSRS485, &rs485) == 0) return 0;
     memset(&rs485, 0, sizeof(rs485));
     rs485.flags = SER_RS485_ENABLED;
-    ioctl(fd, TIOCSRS485, &rs485);
+    return ioctl(fd, TIOCSRS485, &rs485) == 0 ? 0 : -1;
 }
 
 static speed_t baud_to_speed(jint baudrate) {
@@ -55,7 +71,7 @@ static int get_fd(JNIEnv *env, jobject fileDescriptor) {
 JNIEXPORT jobject JNICALL
 Java_com_duelspot_stepper_transport_serial_NativeSerialPort_open(
         JNIEnv *env, jclass clazz, jstring path, jint baudrate,
-        jint dataBits, jint parity, jint stopBits) {
+        jint dataBits, jint parity, jint stopBits, jint rs485Mode) {
     const char *path_utf = (*env)->GetStringUTFChars(env, path, NULL);
     int fd = open(path_utf, O_RDWR | O_NOCTTY | O_NONBLOCK);
     (*env)->ReleaseStringUTFChars(env, path, path_utf);
@@ -105,7 +121,7 @@ Java_com_duelspot_stepper_transport_serial_NativeSerialPort_open(
         close(fd);
         return NULL;
     }
-    try_enable_rs485(fd);
+    set_rs485_mode(fd, rs485Mode);
     tcflush(fd, TCIOFLUSH);
 
     jclass fdClass = (*env)->FindClass(env, "java/io/FileDescriptor");
@@ -172,6 +188,18 @@ Java_com_duelspot_stepper_transport_serial_NativeSerialPort_write(
     if (count < 0) return -1;
     tcdrain(fd);
     return (jint) count;
+}
+
+/** 查询当前 RS485 配置：返回 flags，-1 表示内核不支持 */
+JNIEXPORT jint JNICALL
+Java_com_duelspot_stepper_transport_serial_NativeSerialPort_queryRs485(
+        JNIEnv *env, jclass clazz, jobject fileDescriptor) {
+    int fd = get_fd(env, fileDescriptor);
+    if (fd < 0) return -1;
+    struct serial_rs485 rs485;
+    memset(&rs485, 0, sizeof(rs485));
+    if (ioctl(fd, TIOCGRS485, &rs485) != 0) return -1;
+    return (jint) rs485.flags;
 }
 
 JNIEXPORT void JNICALL
