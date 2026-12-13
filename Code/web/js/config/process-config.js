@@ -26,7 +26,7 @@ export const PROCESS_DEFAULTS = Object.freeze({
   jogChunkMm: 2,
   jogSpeedRpm: 60,
   jogMaxHoldMs: 5000,
-  /** 撞机/超载保护：运动过程中测力超过该值立即急停 */
+  /** 撞机/超载保护：运动过程中【正压力】超过该值立即急停（负值=未接触/回程，不触发） */
   collisionForceKg: 5.0,
   safetyPollMs: 250,
 

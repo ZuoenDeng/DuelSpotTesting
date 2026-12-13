@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 16:40 · jog-hold+安全';
+const APP_BUILD = '2026-12-13 16:45 · 压力保护单向';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -769,8 +769,9 @@ class AppController {
         }
         if (this.#weight) {
           const weight = await this.#weight.readWeight({ timeoutMs: 300, retries: 0 });
-          if (Math.abs(weight.kg) >= PROCESS_DEFAULTS.collisionForceKg) {
-            this.#triggerCollision(`测力 ${weight.kg.toFixed(2)} kg 超过安全阈值 ${PROCESS_DEFAULTS.collisionForceKg} kg`);
+          // 只有“正压力”（向下施压）才受保护；负值表示未接触工件/回程，不应触发
+          if (weight.kg >= PROCESS_DEFAULTS.collisionForceKg) {
+            this.#triggerCollision(`压力 ${weight.kg.toFixed(2)} kg 超过安全阈值 ${PROCESS_DEFAULTS.collisionForceKg} kg`);
           }
         }
       } catch {
