@@ -115,8 +115,8 @@ class Cl257rDriver(
 
     suspend fun writeI32(address: Int, value: Int, timeoutMs: Long? = null, retries: Int? = null) {
         val (first, second) = Cl257rCodec.splitInt32(value, wordOrder)
-        writeU16(address, first, timeoutMs, retries)
-        writeU16(address + 1, second, timeoutMs, retries)
+        // 32 位参数必须用 0x10 整体写，0x06 单写会被驱动器拒绝（异常 8）
+        master.writeMultipleRegisters(slaveId, address, intArrayOf(first, second), timeoutMs, retries)
     }
 
     /** 最小连通性探测：读状态字 */

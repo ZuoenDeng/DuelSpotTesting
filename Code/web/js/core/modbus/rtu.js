@@ -9,6 +9,7 @@ import { toHex } from '../utils.js';
 export const FunctionCode = {
   READ_HOLDING: 0x03,
   WRITE_SINGLE: 0x06,
+  WRITE_MULTIPLE: 0x10,
 };
 
 export const ExceptionText = {
@@ -18,6 +19,7 @@ export const ExceptionText = {
   4: '从站设备故障',
   5: '从站已确认，但处理时间过长',
   6: '从站设备忙',
+  8: '驱动器拒绝（当前模式不支持或参数受限）',
 };
 
 export class ModbusException extends Error {
@@ -62,6 +64,25 @@ export const buildWriteSingleRequest = ({ slaveId, address, value }) => {
   return pduWriteSingle(slaveId, address, value);
 };
 
+/** 0x10 写多个寄存器（CL257R 的 32 位参数必须整体写，否则异常 8） */
+export const buildWriteMultipleRequest = ({ slaveId, startAddress, values }) => {
+  if (values.length < 1 || values.length > 123) throw new Error('写入数量必须为 1~123');
+  const bytes = [
+    slaveId,
+    FunctionCode.WRITE_MULTIPLE,
+    (startAddress >> 8) & 0xff,
+    startAddress & 0xff,
+    (values.length >> 8) & 0xff,
+    values.length & 0xff,
+    values.length * 2,
+  ];
+  for (const value of values) {
+    if (value < 0 || value > 0xffff) throw new Error('写入值必须为 0~65535');
+    bytes.push((value >> 8) & 0xff, value & 0xff);
+  }
+  return withCrc(new Uint8Array(bytes));
+};
+
 /**
  * 根据已收到的字节推算这一帧的总长度；返回 0 表示还需要更多字节。
  * 依据功能码区分应答格式，异常帧固定 5 字节。
@@ -74,6 +95,7 @@ export function frameLength(buffer) {
     case FunctionCode.READ_HOLDING:
       return buffer.length < 3 ? 0 : 5 + buffer[2];
     case FunctionCode.WRITE_SINGLE:
+    case FunctionCode.WRITE_MULTIPLE:
       return 8;
     default:
       return 5;
@@ -123,6 +145,15 @@ export function parseWriteSingleResponse(frame, { slaveId }) {
   return {
     address: (frame[2] << 8) | frame[3],
     value: (frame[4] << 8) | frame[5],
+  };
+}
+
+/** 解析 0x10 应答（回显起始地址与寄存器数量） */
+export function parseWriteMultipleResponse(frame, { slaveId }) {
+  assertResponse(frame, { slaveId, functionCode: FunctionCode.WRITE_MULTIPLE });
+  return {
+    address: (frame[2] << 8) | frame[3],
+    quantity: (frame[4] << 8) | frame[5],
   };
 }
 

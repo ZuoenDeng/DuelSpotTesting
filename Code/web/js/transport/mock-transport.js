@@ -245,6 +245,16 @@ export class MockCl257rDevice {
       }
       return adu.slice();
     }
+    if (fn === FunctionCode.WRITE_MULTIPLE) {
+      const start = (adu[2] << 8) | adu[3];
+      const quantity = (adu[4] << 8) | adu[5];
+      if (start > 0x12ff) return this.#exception(fn, 2);
+      if (quantity < 1 || adu.length < 7 + quantity * 2) return this.#exception(fn, 3);
+      for (let i = 0; i < quantity; i++) {
+        this.setRegister(start + i, (adu[7 + i * 2] << 8) | adu[8 + i * 2]);
+      }
+      return withCrc(new Uint8Array([this.slaveId, fn, adu[2], adu[3], adu[4], adu[5]]));
+    }
     return this.#exception(fn, 1);
   }
 

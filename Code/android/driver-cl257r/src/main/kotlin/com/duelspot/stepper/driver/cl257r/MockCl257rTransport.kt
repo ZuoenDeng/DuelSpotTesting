@@ -120,6 +120,32 @@ class MockCl257rDevice(initialSlaveId: Int = 1) {
                 }
             }
 
+            ModbusFunction.WRITE_MULTIPLE -> {
+                val start = ((adu[2].toInt() and 0xFF) shl 8) or (adu[3].toInt() and 0xFF)
+                val quantity = ((adu[4].toInt() and 0xFF) shl 8) or (adu[5].toInt() and 0xFF)
+                when {
+                    start > 0x12FF -> exception(function, 2)
+                    quantity !in 1..123 || adu.size < 7 + quantity * 2 -> exception(function, 3)
+                    else -> {
+                        for (offset in 0 until quantity) {
+                            val value = ((adu[7 + offset * 2].toInt() and 0xFF) shl 8) or
+                                (adu[8 + offset * 2].toInt() and 0xFF)
+                            setRegister(start + offset, value)
+                        }
+                        Crc16.append(
+                            byteArrayOf(
+                                slaveId.toByte(),
+                                function.toByte(),
+                                adu[2],
+                                adu[3],
+                                adu[4],
+                                adu[5],
+                            ),
+                        )
+                    }
+                }
+            }
+
             else -> exception(function, 1)
         }
     }

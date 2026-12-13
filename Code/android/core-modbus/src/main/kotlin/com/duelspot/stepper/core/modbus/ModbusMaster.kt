@@ -108,6 +108,20 @@ class ModbusMaster(
         }
     }
 
+    /** 0x10 写多个寄存器（32 位参数必须整体写，CL257R 单写会返回异常 8） */
+    suspend fun writeMultipleRegisters(
+        slaveId: Int,
+        startAddress: Int,
+        values: IntArray,
+        timeoutMs: Long? = null,
+        retriesOverride: Int? = null,
+    ): Pair<Int, Int> {
+        val adu = ModbusRtu.writeMultipleRequest(slaveId, startAddress, values)
+        return transact(adu, timeoutMs, retriesOverride) { frame ->
+            ModbusRtu.parseWriteMultiple(frame, slaveId)
+        }
+    }
+
     // ---------------------------------------------------------------------
     // 内部实现
     // ---------------------------------------------------------------------

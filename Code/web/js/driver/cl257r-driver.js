@@ -1,4 +1,4 @@
-/**
+﻿/**
  * CL257R-ABZ 设备驱动（设备层）。
  *
  * 只依赖 ModbusMaster 的读写接口，不关心底层是 Web Serial、安卓原生串口还是模拟设备。
@@ -91,8 +91,9 @@ export class Cl257rDriver {
 
   async writeU32(address, value, options = {}) {
     const [first, second] = splitInt32(value, this.#wordOrder);
-    await this.writeU16(address, first, options);
-    await this.writeU16(address + 1, second, options);
+    // 手册实测：CL257R 的 32 位参数（如目标位置 P10-30）必须用 0x10 整体写，
+    // 用 0x06 单写会返回异常 8（驱动器拒绝）。
+    return this.#master.writeMultipleRegisters(this.#slaveId, address, [first, second], options);
   }
 
   /** 最小连通性探测：读状态字 */

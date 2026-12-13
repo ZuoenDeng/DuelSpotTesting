@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Modbus RTU 主站（半双工事务模型）。
  *
  * 职责：
@@ -16,6 +16,8 @@ import {
   frameLength,
   buildReadHoldingRequest,
   buildWriteSingleRequest,
+  buildWriteMultipleRequest,
+  parseWriteMultipleResponse,
   parseReadHoldingResponse,
   parseReadHoldingAny,
   parseWriteSingleResponse,
@@ -136,6 +138,17 @@ export class ModbusMaster {
       timeoutMs: options.timeoutMs ?? this.#timeoutMs,
       retries: options.retries ?? this.#retries,
       parse: (frame) => parseWriteSingleResponse(frame, { slaveId }),
+    });
+  }
+
+  /** 0x10 写多个寄存器（32 位参数必须整体写，CL257R 单写会返回异常 8） */
+  writeMultipleRegisters(slaveId, startAddress, values, options = {}) {
+    const adu = buildWriteMultipleRequest({ slaveId, startAddress, values });
+    return this.#transact(adu, {
+      slaveId,
+      timeoutMs: options.timeoutMs ?? this.#timeoutMs,
+      retries: options.retries ?? this.#retries,
+      parse: (frame) => parseWriteMultipleResponse(frame, { slaveId }),
     });
   }
 

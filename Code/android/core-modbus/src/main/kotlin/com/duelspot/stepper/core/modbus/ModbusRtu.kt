@@ -1,4 +1,4 @@
-package com.duelspot.stepper.core.modbus
+﻿package com.duelspot.stepper.core.modbus
 
 /** 从站返回的异常应答（功能码最高位置 1） */
 class ModbusSlaveException(
@@ -13,6 +13,7 @@ class ModbusFrameException(message: String) : Exception(message)
 object ModbusFunction {
     const val READ_HOLDING = 0x03
     const val WRITE_SINGLE = 0x06
+    const val WRITE_MULTIPLE = 0x10
 }
 
 /**
@@ -27,6 +28,7 @@ object ModbusRtu {
         4 to "从站设备故障",
         5 to "从站已确认，但处理时间过长",
         6 to "从站设备忙",
+        8 to "驱动器拒绝（当前模式不支持或参数受限）",
     )
 
     fun exceptionText(code: Int): String = exceptionTexts[code] ?: "未知异常"
@@ -59,6 +61,31 @@ object ModbusRtu {
         )
     }
 
+    /** 0x10 写多个寄存器（CL257R 的 32 位参数必须整体写，单写会返回异常 8） */
+    fun writeMultipleRequest(slaveId: Int, startAddress: Int, values: IntArray): ByteArray {
+        require(values.size in 1..123) { "写入数量必须为 1~123" }
+        val payload = ByteArray(7 + values.size * 2)
+        payload[0] = slaveId.toByte()
+        payload[1] = ModbusFunction.WRITE_MULTIPLE.toByte()
+        payload[2] = (startAddress shr 8 and 0xFF).toByte()
+        payload[3] = (startAddress and 0xFF).toByte()
+        payload[4] = (values.size shr 8 and 0xFF).toByte()
+        payload[5] = (values.size and 0xFF).toByte()
+        payload[6] = (values.size * 2).toByte()
+        values.forEachIndexed { index, value ->
+            require(value in 0..0xFFFF) { "写入值必须为 0~65535" }
+            payload[7 + index * 2] = (value shr 8 and 0xFF).toByte()
+            payload[8 + index * 2] = (value and 0xFF).toByte()
+        }
+        return Crc16.append(payload)
+    }
+
+    fun parseWriteMultiple(frame: ByteArray, slaveId: Int): Pair<Int, Int> {
+        assertResponse(frame, slaveId, ModbusFunction.WRITE_MULTIPLE)
+        return ((frame[2].toInt() and 0xFF) shl 8 or (frame[3].toInt() and 0xFF)) to
+            ((frame[4].toInt() and 0xFF) shl 8 or (frame[5].toInt() and 0xFF))
+    }
+
     /** 根据已收到的字节推算整帧长度；返回 0 表示还需要更多字节 */
     fun frameLength(buffer: ByteArray): Int {
         if (buffer.size < 2) return 0
@@ -67,6 +94,7 @@ object ModbusRtu {
         return when (function) {
             ModbusFunction.READ_HOLDING -> if (buffer.size < 3) 0 else 5 + (buffer[2].toInt() and 0xFF)
             ModbusFunction.WRITE_SINGLE -> 8
+            ModbusFunction.WRITE_MULTIPLE -> 8
             else -> 5
         }
     }

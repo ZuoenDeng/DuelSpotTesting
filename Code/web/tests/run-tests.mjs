@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 核心层 / 驱动层 Node 自测（无浏览器依赖）。
  * 运行：node Code/web/tests/run-tests.mjs
  */
@@ -6,9 +6,11 @@ import { crc16Modbus, isCrcValid, withCrc } from '../js/core/modbus/crc16.js';
 import {
   buildReadHoldingRequest,
   buildWriteSingleRequest,
+  buildWriteMultipleRequest,
   frameLength,
   parseReadHoldingResponse,
   parseWriteSingleResponse,
+  parseWriteMultipleResponse,
   ModbusException,
 } from '../js/core/modbus/rtu.js';
 import { ModbusMaster, ModbusTimeoutError, ModbusCrcError } from '../js/core/modbus/master.js';
@@ -678,6 +680,23 @@ await test('超时后迟到的应答被丢弃，不污染下一帧', async () =>
     await transport.close();
     master.detach();
   }
+});
+
+await test('0x10 写多个寄存器：帧与解析', async () => {
+  const adu = buildWriteMultipleRequest({ slaveId: 3, startAddress: 0x1030, values: [25, 0] });
+  assertEqual(toHex(adu), toHex(withCrc(new Uint8Array([3, 0x10, 0x10, 0x30, 0, 2, 4, 0, 25, 0, 0]))));
+  const response = withCrc(new Uint8Array([3, 0x10, 0x10, 0x30, 0, 2]));
+  const parsed = parseWriteMultipleResponse(response, { slaveId: 3 });
+  assertEqual(parsed.address, 0x1030);
+  assertEqual(parsed.quantity, 2);
+});
+
+await test('驱动器 32 位参数用 0x10 写（目标位置）', async () => {
+  await withStepper(async ({ driver }) => {
+    await driver.writeU32(R.targetPosition, 25);
+    const words = await driver.readRegisters(R.targetPosition, 2);
+    assertEqual(words[0] | (words[1] << 16), 25);
+  });
 });
 
 console.log('CL257R / 电阻模块 核心自测');
