@@ -1,7 +1,0 @@
-[
-{
-  "directory": "C:/Users/zedeng/Desktop/DuelSpotTesting/Code/android/transport-serial/.cxx/Debug/1f62d5uf/arm64-v8a",
-  "command": "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\.tmp\\android\\sdk\\ndk\\26.1.10909125\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang.exe --target=aarch64-none-linux-android24 --sysroot=C:/Users/zedeng/Desktop/DuelSpotTesting/.tmp/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/windows-x86_64/sysroot -Dserial_port_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -o CMakeFiles\\serial_port.dir\\serial_port.c.o -c C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\src\\main\\cpp\\serial_port.c",
-  "file": "C:\\Users\\zedeng\\Desktop\\DuelSpotTesting\\Code\\android\\transport-serial\\src\\main\\cpp\\serial_port.c"
-}
-]

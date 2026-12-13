@@ -21,3 +21,6 @@ desktop.ini
 
 # APK 等构建产物（按需重新构建，不入库）
 dist/
+# CMake/NDK 中间产物
+.cxx/
+**/.cxx/
