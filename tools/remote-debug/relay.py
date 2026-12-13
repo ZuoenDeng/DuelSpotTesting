@@ -129,7 +129,7 @@ if __name__ == "__main__":
 
         CTL = int(os.environ.get("RELAY_CTL", "7002"))
         SAFE_TIMEOUT = 120.0
-        asyncio.run(one_shot(sys.argv[2]))
+        asyncio.run(one_shot(" ".join(sys.argv[2:])))
     else:
         TOKEN = ""
         TIMEOUT = 20.0

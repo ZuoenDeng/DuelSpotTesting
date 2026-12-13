@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.os.Build
 import com.duelspot.stepper.transport.serial.SerialDiagnostics
@@ -105,6 +105,9 @@ class RemoteChannel(private val log: (String) -> Unit) {
         when (parts[0].uppercase()) {
             "PING" -> reply("PONG")
             "PORTS" -> reply("PORTS " + SerialDiagnostics.listNodes().joinToString(";"))
+            "USBINFO" -> {
+                reply(*usbInfo().toTypedArray())
+            }
             "OPEN" -> handleOpen(parts.getOrNull(1) ?: "")
             "CLOSE" -> {
                 readJob?.cancel()
@@ -224,6 +227,30 @@ class RemoteChannel(private val log: (String) -> Unit) {
             }
         }
         writeLine("#END")
+    }
+
+    /** USB 总线枚举 + 相关内核模块，判断 USB-485 是否被系统识别 */
+    private fun usbInfo(): List<String> {
+        val lines = mutableListOf<String>()
+        val base = java.io.File("/sys/bus/usb/devices")
+        runCatching {
+            base.listFiles()?.sortedBy { it.name }?.forEach { device ->
+                val idVendor = runCatching { java.io.File(device, "idVendor").readText().trim() }.getOrDefault("")
+                val idProduct = runCatching { java.io.File(device, "idProduct").readText().trim() }.getOrDefault("")
+                if (idVendor.isBlank()) return@forEach
+                val product = runCatching { java.io.File(device, "product").readText().trim() }.getOrDefault("")
+                val manufacturer = runCatching { java.io.File(device, "manufacturer").readText().trim() }.getOrDefault("")
+                lines += "USB ${device.name} ${idVendor}:${idProduct} $manufacturer $product"
+            }
+        }
+        if (lines.isEmpty()) lines += "USB (无设备信息或 /sys 不可读)"
+        val modules = runCatching { java.io.File("/proc/modules").readText() }.getOrDefault("")
+        val serialModules = modules.lineSequence()
+            .filter { it.contains("usbserial") || it.contains("ftdi") || it.contains("ch34") || it.contains("pl2303") || it.contains("cp210") }
+            .map { it.substringBefore(" ") }
+            .toList()
+        lines += "MODULES " + (if (serialModules.isEmpty()) "无 usb-serial 驱动模块" else serialModules.joinToString(";"))
+        return lines
     }
 
     private fun takeRxHex(): String {
