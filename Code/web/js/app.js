@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -45,6 +45,9 @@ import {
 } from './data/records-store.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
+const APP_BUILD = '2026-12-13 16:15';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -144,6 +147,7 @@ class AppController {
       this.#mainView.render(state);
     });
 
+    this.#appendLog('info', null, '界面构建：' + APP_BUILD);
     this.#appendLog('info', null, '界面已启动；点击右上角「RS-485 未连接」打开设备面板');
     this.#appendLog('info', null, `固定通信参数：${describeFixedSerial()}；站号：重量 1 / 电阻 2 / 步进 3`);
 
