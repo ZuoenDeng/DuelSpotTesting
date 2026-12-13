@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -1172,7 +1172,19 @@ class AppController {
   }
 
   #appendLog(dir, bytes, note) {
-    this.#log.append({ dir, hex: bytes ? toHex(bytes) : '', note });
+    const hex = bytes ? toHex(bytes) : '';
+    this.#log.append({ dir, hex, note });
+    // 同步到本机日志文件（Code/tools/log-sink），便于直接排查；服务未启动时静默忽略
+    try {
+      const line = `${new Date().toISOString()} [${dir}] ${hex} ${note ?? ''}`.trim();
+      fetch('http://127.0.0.1:8098/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: line,
+      }).catch(() => {});
+    } catch {
+      // 忽略
+    }
   }
 }
 
