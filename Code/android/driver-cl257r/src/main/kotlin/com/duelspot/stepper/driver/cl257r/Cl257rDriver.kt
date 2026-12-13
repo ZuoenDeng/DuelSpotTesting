@@ -1,10 +1,11 @@
-package com.duelspot.stepper.driver.cl257r
+﻿package com.duelspot.stepper.driver.cl257r
 
 import com.duelspot.stepper.core.modbus.ModbusCrcException
 import com.duelspot.stepper.core.modbus.ModbusMaster
 import com.duelspot.stepper.core.modbus.ModbusSlaveException
 import com.duelspot.stepper.core.modbus.ModbusTimeoutException
 import com.duelspot.stepper.core.modbus.TransportException
+import kotlinx.coroutines.delay
 
 /** 通信错误 -> 面向现场操作者的中文提示 */
 object CommErrors {
@@ -203,10 +204,117 @@ class Cl257rDriver(
         )
     }
 
+    // ------------------------------------------------------------------
+    // 运动控制（与 Web 版一致）
+    // ------------------------------------------------------------------
+
+    suspend fun readControlWord(timeoutMs: Long? = null, retries: Int? = null): Int =
+        readU16(Cl257rRegisters.CONTROL_WORD, timeoutMs, retries)
+
+    suspend fun writeControlWord(
+        value: Int,
+        timeoutMs: Long? = null,
+        retries: Int? = null,
+    ): Pair<Int, Int> =
+        writeU16(Cl257rRegisters.CONTROL_WORD, value and 0xFFFF, timeoutMs, retries)
+
+    /** 定位参数：速度 P10-32（rpm）、加速 P10-33、减速 P10-34（ms） */
+    suspend fun setPositioningParams(speed: Int? = null, accel: Int? = null, decel: Int? = null) {
+        speed?.let { writeU16(Cl257rRegisters.POSITIONING_SPEED, it) }
+        accel?.let { writeU16(Cl257rRegisters.ACCEL_TIME, it) }
+        decel?.let { writeU16(Cl257rRegisters.DECEL_TIME, it) }
+    }
+
+    suspend fun writeTargetPosition(counts: Int) =
+        writeI32(Cl257rRegisters.TARGET_POSITION, counts)
+
+    /**
+     * 触发一次定位（控制字 Bit0 上升沿，不需要清零，重新置 1 即可）。
+     */
+    suspend fun startMove(
+        targetCounts: Int,
+        absolute: Boolean = false,
+        interrupt: Boolean = true,
+        speed: Int? = null,
+        accel: Int? = null,
+        decel: Int? = null,
+    ) {
+        setPositioningParams(speed, accel, decel)
+        writeTargetPosition(targetCounts)
+        var word = 1 shl ControlBits.POSITION_START
+        if (absolute) word = word or (1 shl ControlBits.ABSOLUTE_MODE)
+        if (interrupt) word = word or (1 shl ControlBits.INTERRUPT)
+        writeControlWord(word)
+    }
+
+    suspend fun startRelativeMove(
+        targetCounts: Int,
+        speed: Int? = null,
+        accel: Int? = null,
+        decel: Int? = null,
+        interrupt: Boolean = true,
+    ) = startMove(targetCounts, absolute = false, interrupt = interrupt, speed = speed, accel = accel, decel = decel)
+
+    suspend fun startAbsoluteMove(
+        targetCounts: Int,
+        speed: Int? = null,
+        accel: Int? = null,
+        decel: Int? = null,
+        interrupt: Boolean = true,
+    ) = startMove(targetCounts, absolute = true, interrupt = interrupt, speed = speed, accel = accel, decel = decel)
+
+    /** 停止（控制字 Bit5） */
+    suspend fun stopMotion() = writeControlWord(1 shl ControlBits.STOP)
+
+    /** 急停（控制字 Bit6） */
+    suspend fun emergencyStop() = writeControlWord(1 shl ControlBits.EMERGENCY_STOP)
+
+    /** 回零（控制字 Bit4） */
+    suspend fun home() = writeControlWord(1 shl ControlBits.HOMING)
+
+    /** 位置清零（P0D-04 = 1） */
+    suspend fun clearPosition() = writeU16(Cl257rRegisters.POSITION_CLEAR, 1)
+
+    /** 故障复位（P0D-03 = 1） */
+    suspend fun resetFault() = writeU16(Cl257rRegisters.FAULT_RESET, 1)
+
+    /** 等待到位：运行位=0 且到位位=1 */
+    suspend fun waitInPosition(
+        timeoutMs: Long = 15_000,
+        pollMs: Long = 120,
+        shouldStop: () -> Boolean = { false },
+    ): DriverStatus {
+        val startedAt = System.currentTimeMillis()
+        while (System.currentTimeMillis() - startedAt < timeoutMs) {
+            if (shouldStop()) throw IllegalStateException("运动等待被取消")
+            val status = readStatus(timeoutMs = 300, retries = 0)
+            if (status.fault) throw IllegalStateException("驱动器报故障，请检查错误码 P0B-08")
+            if (!status.running && status.inPosition) return status
+            delay(pollMs)
+        }
+        throw IllegalStateException("等待到位超时（${timeoutMs} ms）")
+    }
+
+    /** 等待回零完成：回零完成位=1 */
+    suspend fun waitHomingDone(
+        timeoutMs: Long = 20_000,
+        pollMs: Long = 150,
+        shouldStop: () -> Boolean = { false },
+    ): DriverStatus {
+        val startedAt = System.currentTimeMillis()
+        while (System.currentTimeMillis() - startedAt < timeoutMs) {
+            if (shouldStop()) throw IllegalStateException("回零等待被取消")
+            val status = readStatus(timeoutMs = 300, retries = 0)
+            if (status.fault) throw IllegalStateException("驱动器报故障，请检查错误码 P0B-08")
+            if (status.homingDone) return status
+            delay(pollMs)
+        }
+        throw IllegalStateException("等待回零超时（${timeoutMs} ms）")
+    }
+
     /**
      * 扫描从站地址：站号不符的从站不应答，逐个探测即可。
-     */
-    suspend fun scanSlaves(
+     */    suspend fun scanSlaves(
         from: Int = 1,
         to: Int = 31,
         timeoutMs: Long = 60,

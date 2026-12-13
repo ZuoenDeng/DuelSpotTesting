@@ -5,20 +5,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.duelspot.stepper.core.modbus.ModbusEvent
 import com.duelspot.stepper.core.modbus.ModbusMaster
-import com.duelspot.stepper.core.modbus.ModbusRtu
-import com.duelspot.stepper.core.modbus.ModbusStats
 import com.duelspot.stepper.core.modbus.SerialConfig
 import com.duelspot.stepper.core.modbus.SerialParity
-import com.duelspot.stepper.core.modbus.SerialTransport
-import com.duelspot.stepper.core.modbus.toHexString
 import com.duelspot.stepper.driver.cl257r.Cl257rDriver
 import com.duelspot.stepper.driver.cl257r.CommErrors
-import com.duelspot.stepper.driver.cl257r.DeviceInfo
-import com.duelspot.stepper.driver.cl257r.MockCl257rTransport
-import com.duelspot.stepper.driver.cl257r.MonitorSnapshot
-import com.duelspot.stepper.driver.cl257r.ParamReadResult
-import com.duelspot.stepper.driver.cl257r.ScanHit
-import com.duelspot.stepper.driver.cl257r.WordOrder
+import com.duelspot.stepper.driver.cl257r.Cl257rCodec
+import com.duelspot.stepper.driver.resistance.ResistanceModuleDriver
+import com.duelspot.stepper.driver.y201.Y201Driver
 import com.duelspot.stepper.transport.serial.SerialPortFinder
 import com.duelspot.stepper.transport.serial.TtySerialTransport
 import kotlinx.coroutines.Job
@@ -33,489 +26,745 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
-
-enum class TransportMode { SERIAL, MOCK }
-
-enum class LogDirection { TX, RX, ERROR, INFO }
-
-data class ConnectionState(
-    val status: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val mode: TransportMode = TransportMode.SERIAL,
-    val nodePath: String = "/dev/ttyS1",
-    val slaveId: Int = 3,
-    val baudRate: Int = 9600,
-    val parity: SerialParity = SerialParity.NONE,
-    val stopBits: Int = 1,
-    val timeoutMs: Long = 300,
-    val retries: Int = 1,
-    val error: String? = null,
-    val availableNodes: List<String> = emptyList(),
-    val inaccessibleNodes: List<String> = emptyList(),
-) {
-    val serialConfig: SerialConfig
-        get() = SerialConfig(baudRate, 8, parity, stopBits, nodePath)
-}
-
-data class ScanState(
-    val running: Boolean = false,
-    val done: Int = 0,
-    val total: Int = 0,
-    val message: String = "未开始扫描",
-    val hits: List<ScanHit> = emptyList(),
-)
-
-data class PollingState(
-    val enabled: Boolean = true,
-    val intervalMs: Long = 500,
-    val failures: Int = 0,
-)
-
-data class CalibrationState(
-    val pulsesPerRev: Int = 1000,
-    val leadMm: Double = 4.0,
-)
-
-data class LogEntry(
-    val time: String,
-    val direction: LogDirection,
-    val hex: String,
-    val note: String,
-)
-
-data class UiState(
-    val connection: ConnectionState = ConnectionState(),
-    val monitor: MonitorSnapshot? = null,
-    val deviceInfo: DeviceInfo? = null,
-    val stats: ModbusStats = ModbusStats(),
-    val scan: ScanState = ScanState(),
-    val polling: PollingState = PollingState(),
-    val calibration: CalibrationState = CalibrationState(),
-    val logs: List<LogEntry> = emptyList(),
-    val toast: String? = null,
-    val paramResult: ParamReadResult? = null,
-    val paramError: String? = null,
-)
-
 /**
- * 通信界面 ViewModel：对应 Web 版的 AppController。
- * 界面只读取 UiState、调用动作方法，不直接接触传输层。
+ * 通信与工装控制的状态机（对应 Web 版 app.js）。
+ *
+ * - 一条 485 总线三台从机：重量 1 / 电阻 2 / 步进 3
+ * - 连接时逐台探测，失联给出处置（重连 / 忽略 / 看日志）
+ * - 运动控制（归零 / 步进 / 长按连续 / 停止）与测试流程（压接/保压/判定/复位/记录）
  */
-class CommViewModel(application: Application) : AndroidViewModel(application) {
+class CommViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val settings = SettingsStore(application)
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.CHINA)
+    private val recordsStore = RecordsStore(app)
 
     private val _state = MutableStateFlow(
         UiState(
-            connection = ConnectionState(
-                mode = if (settings.useMockDevice) TransportMode.MOCK else TransportMode.SERIAL,
-                nodePath = settings.nodePath,
-                slaveId = settings.slaveId,
-                baudRate = settings.baudRate,
-                parity = settings.parity,
-                stopBits = settings.stopBits,
-                timeoutMs = settings.timeoutMs,
-                retries = settings.retries,
-            ),
-            polling = PollingState(settings.pollingEnabled, settings.pollingIntervalMs),
-            calibration = CalibrationState(settings.pulsesPerRev, settings.leadMm.toDouble()),
+            process = recordsStore.loadProcess(),
+            records = recordsStore.load(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private var transport: SerialTransport? = null
+    private var transport: TtySerialTransport? = null
     private var master: ModbusMaster? = null
-    private var driver: Cl257rDriver? = null
+    private var stepper: Cl257rDriver? = null
+    private var resistance: ResistanceModuleDriver? = null
+    private var weight: Y201Driver? = null
+
     private var pollJob: Job? = null
-    private var eventJob: Job? = null
-    private var isScanning = false
+    private var logJob: Job? = null
+    private var jogTimer: Job? = null
+    private var testJob: Job? = null
+
+    private var motionBusy = false
+    private var jogActive = false
+    private val failures = mutableMapOf<DeviceKey, Int>()
+    private val logRing = ArrayDeque<LogEntry>()
 
     init {
-        refreshNodes()
+        refreshPorts()
+        appendLog("INFO", "", "界面已启动；参数固定 9600 8N1，站号 重量1/电阻2/步进3")
     }
 
-    // ---------------------------------------------------------------------
-    // 配置
-    // ---------------------------------------------------------------------
+    /* ------------------------------ 串口与连接 ------------------------------ */
 
-    fun refreshNodes() {
+    fun refreshPorts() {
         val available = SerialPortFinder.available()
-        val inaccessible = SerialPortFinder.existingWithoutPermission()
-        _state.update { current ->
-            current.copy(
-                connection = current.connection.copy(
-                    availableNodes = available,
-                    inaccessibleNodes = inaccessible,
-                    nodePath = if (current.connection.nodePath.isBlank() && available.isNotEmpty()) {
-                        available.first()
-                    } else {
-                        current.connection.nodePath
-                    },
-                ),
+        val denied = SerialPortFinder.existingWithoutPermission()
+        val current = _state.value.serialConfig.portPath
+            .ifBlank { available.firstOrNull() ?: "" }
+        _state.update {
+            it.copy(serialConfig = SerialConfigView(portPath = current, portOptions = available))
+        }
+        if (available.isEmpty()) {
+            appendLog(
+                "INFO", "",
+                if (denied.isEmpty()) "未找到可读写的串口节点"
+                else "串口节点存在但无权限：${denied.joinToString()}（需系统放开权限或 root 后 chmod 666）",
             )
+        } else {
+            appendLog("INFO", "", "可用串口：${available.joinToString()}")
         }
     }
 
-    fun setMode(mode: TransportMode) {
-        if (_state.value.connection.status == ConnectionStatus.CONNECTED) {
-            showToast("请先断开连接再切换传输方式")
-            return
-        }
-        settings.useMockDevice = mode == TransportMode.MOCK
-        _state.update { it.copy(connection = it.connection.copy(mode = mode)) }
+    fun selectPort(path: String) {
+        _state.update { it.copy(serialConfig = it.serialConfig.copy(portPath = path)) }
     }
-
-    fun setNodePath(path: String) {
-        settings.nodePath = path
-        _state.update { it.copy(connection = it.connection.copy(nodePath = path)) }
-    }
-
-    fun setSlaveId(id: Int) {
-        settings.slaveId = id
-        _state.update { it.copy(connection = it.connection.copy(slaveId = id)) }
-        driver?.slaveId = id
-    }
-
-    fun setBaudRate(baudRate: Int) {
-        settings.baudRate = baudRate
-        _state.update { it.copy(connection = it.connection.copy(baudRate = baudRate)) }
-    }
-
-    fun setParity(parity: SerialParity) {
-        settings.parity = parity
-        _state.update { it.copy(connection = it.connection.copy(parity = parity)) }
-    }
-
-    fun setStopBits(stopBits: Int) {
-        settings.stopBits = stopBits
-        _state.update { it.copy(connection = it.connection.copy(stopBits = stopBits)) }
-    }
-
-    fun setRetries(retries: Int) {
-        settings.retries = retries
-        _state.update { it.copy(connection = it.connection.copy(retries = retries)) }
-        master?.retries = retries
-    }
-
-    fun setTimeoutMs(timeoutMs: Long) {
-        settings.timeoutMs = timeoutMs
-        _state.update { it.copy(connection = it.connection.copy(timeoutMs = timeoutMs)) }
-        master?.timeoutMs = timeoutMs
-    }
-
-    fun setCalibration(pulsesPerRev: Int? = null, leadMm: Double? = null) {
-        val current = _state.value.calibration
-        val next = current.copy(
-            pulsesPerRev = (pulsesPerRev ?: current.pulsesPerRev).coerceAtLeast(1),
-            leadMm = (leadMm ?: current.leadMm).takeIf { it > 0 } ?: 4.0,
-        )
-        settings.pulsesPerRev = next.pulsesPerRev
-        settings.leadMm = next.leadMm.toFloat()
-        _state.update { it.copy(calibration = next) }
-        driver?.apply {
-            this.pulsesPerRev = next.pulsesPerRev
-            this.leadMm = next.leadMm
-        }
-    }
-
-    fun setPolling(enabled: Boolean) {
-        settings.pollingEnabled = enabled
-        _state.update { it.copy(polling = it.polling.copy(enabled = enabled, failures = 0)) }
-        if (_state.value.connection.status == ConnectionStatus.CONNECTED) {
-            if (enabled) startPolling() else pollJob?.cancel()
-        }
-    }
-
-    fun setPollInterval(intervalMs: Long) {
-        settings.pollingIntervalMs = intervalMs
-        _state.update { it.copy(polling = it.polling.copy(intervalMs = intervalMs)) }
-        if (_state.value.connection.status == ConnectionStatus.CONNECTED) startPolling()
-    }
-
-    // ---------------------------------------------------------------------
-    // 连接
-    // ---------------------------------------------------------------------
 
     fun connect() {
-        val connection = _state.value.connection
-        if (connection.status == ConnectionStatus.CONNECTING || connection.status == ConnectionStatus.CONNECTED) return
+        if (_state.value.connection == ConnStatus.CONNECTED || _state.value.connection == ConnStatus.CONNECTING) return
+        viewModelScope.launch { doConnect() }
+    }
 
-        _state.update { it.copy(connection = it.connection.copy(status = ConnectionStatus.CONNECTING, error = null)) }
-        appendLog(LogDirection.INFO, "", "开始连接：${if (connection.mode == TransportMode.MOCK) "模拟设备" else connection.nodePath}，" +
-            "站号 ${connection.slaveId}，${connection.serialConfig.displayText}")
+    private suspend fun doConnect() {
+        val path = _state.value.serialConfig.portPath
+        if (path.isBlank()) {
+            _state.update { it.copy(error = "请先选择串口节点（/dev/ttyS*）") }
+            return
+        }
+        _state.update { it.copy(connection = ConnStatus.CONNECTING, connText = "连接中…", error = null) }
+        appendLog("INFO", "", "开始连接：$path，帧间隔 ${AppConfig.FRAME_GAP_MS} ms")
 
-        viewModelScope.launch {
-            try {
-                val newTransport: SerialTransport = when (connection.mode) {
-                    TransportMode.MOCK -> MockCl257rTransport(connection.slaveId)
-                    TransportMode.SERIAL -> TtySerialTransport(connection.nodePath)
-                }
-                val newMaster = ModbusMaster(newTransport, connection.timeoutMs, connection.retries)
-                newMaster.attach()
-                collectEvents(newMaster)
-                newTransport.open(connection.serialConfig)
+        try {
+            val t = TtySerialTransport(path)
+            val m = ModbusMaster(
+                transport = t,
+                timeoutMs = AppConfig.TIMEOUT_MS,
+                retries = AppConfig.RETRIES,
+                interFrameGapMs = AppConfig.FRAME_GAP_MS,
+            )
+            m.attach()
+            bindLog(m)
+            t.open(
+                SerialConfig(
+                    baudRate = AppConfig.BAUD_RATE,
+                    dataBits = AppConfig.DATA_BITS,
+                    parity = SerialParity.NONE,
+                    stopBits = 1,
+                    nodePath = path,
+                ),
+            )
+            transport = t
+            master = m
+            stepper = Cl257rDriver(
+                master = m,
+                slaveId = AppConfig.STEPPER_SLAVE,
+                pulsesPerRev = AppConfig.PULSES_PER_REV,
+                leadMm = AppConfig.LEAD_MM,
+            )
+            resistance = ResistanceModuleDriver(
+                master = m,
+                slaveId = AppConfig.RESISTANCE_SLAVE,
+                modelChannels = AppConfig.RESISTANCE_CHANNELS,
+            )
+            weight = Y201Driver(master = m, slaveId = AppConfig.WEIGHT_SLAVE)
 
-                transport = newTransport
-                master = newMaster
-                val calibration = _state.value.calibration
-                driver = Cl257rDriver(
-                    master = newMaster,
-                    slaveId = connection.slaveId,
-                    wordOrder = WordOrder.LOW_FIRST,
-                    pulsesPerRev = calibration.pulsesPerRev,
-                    leadMm = calibration.leadMm,
-                )
-
-                val status = driver!!.readStatus()
-                _state.update {
-                    it.copy(
-                        connection = it.connection.copy(status = ConnectionStatus.CONNECTED, error = null),
-                        stats = newMaster.stats,
-                    )
-                }
-                appendLog(LogDirection.INFO, "", "连接成功，状态字 0x${status.raw.toString(16).uppercase()}（${status.text}）")
-                refreshMonitor()
-                startPolling()
-                selfTest()
-            } catch (error: Throwable) {
+            failures.clear()
+            resetDeviceStates()
+            val results = probeAll()
+            val online = results.count { it.second }
+            if (online == 0) {
                 closeTransport()
-                val message = CommErrors.describe(error)
-                _state.update { it.copy(connection = it.connection.copy(status = ConnectionStatus.ERROR, error = message)) }
-                appendLog(LogDirection.ERROR, "", "连接失败：$message")
-                showToast("连接失败：$message")
+                _state.update {
+                    it.copy(connection = ConnStatus.ERROR, connText = "通信异常", error = "串口已打开，但三台从机均无响应")
+                }
+                appendLog("ERR", "", "三台从机均无响应")
+                return
             }
+
+            _state.update {
+                it.copy(connection = ConnStatus.CONNECTED, connText = "通信在线", error = null)
+            }
+            pollOnce()
+            startPolling()
+            val offline = results.filter { !it.second }.map { it.first }
+            if (offline.isNotEmpty()) {
+                showOfflineAlert(offline, "有从机未响应", "其余设备已开始工作；可重试失联设备，或仅使用在线设备继续。")
+            }
+        } catch (e: Exception) {
+            closeTransport()
+            val message = CommErrors.describe(e)
+            _state.update { it.copy(connection = ConnStatus.ERROR, connText = "连接失败", error = message) }
+            appendLog("ERR", "", "连接失败：$message")
         }
     }
 
     fun disconnect() {
-        pollJob?.cancel()
         viewModelScope.launch {
+            pollJob?.cancel()
+            pollJob = null
+            jogTimer?.cancel()
+            motionBusy = false
+            jogActive = false
+            testJob?.cancel()
             closeTransport()
             _state.update {
                 it.copy(
-                    connection = it.connection.copy(status = ConnectionStatus.DISCONNECTED, error = null),
+                    connection = ConnStatus.DISCONNECTED,
+                    connText = "未连接",
+                    error = null,
                     monitor = null,
-                    deviceInfo = null,
-                    stats = ModbusStats(),
-                    polling = it.polling.copy(failures = 0),
+                    snapshot = DeviceSnapshot(),
+                    test = TestRun(),
+                    stats = StatsView(),
+                    devices = DeviceKey.entries.associateWith { key -> DeviceStatus(key) },
+                    offlineAlert = emptyList(),
                 )
             }
-            appendLog(LogDirection.INFO, "", "已断开连接")
+            appendLog("INFO", "", "已断开连接")
         }
     }
 
     private suspend fun closeTransport() {
-        eventJob?.cancel()
-        eventJob = null
-        master = null
-        driver = null
-        transport?.let { runCatching { it.close() } }
+        logJob?.cancel()
+        logJob = null
+        runCatching { transport?.close() }
         transport = null
+        master = null
+        stepper = null
+        resistance = null
+        weight = null
     }
 
-    // ---------------------------------------------------------------------
-    // 自检 / 参数
-    // ---------------------------------------------------------------------
+    /* ------------------------------ 设备状态 ------------------------------ */
 
-    fun selfTest() {
-        val currentDriver = driver ?: run {
-            showToast("请先连接驱动器")
-            return
+    private suspend fun probeAll(): List<Pair<DeviceKey, Boolean>> {
+        val results = mutableListOf<Pair<DeviceKey, Boolean>>()
+        results += DeviceKey.STEPPER to probeOne(DeviceKey.STEPPER)
+        results += DeviceKey.RESISTANCE to probeOne(DeviceKey.RESISTANCE)
+        results += DeviceKey.WEIGHT to probeOne(DeviceKey.WEIGHT)
+        return results
+    }
+
+    private suspend fun probeOne(key: DeviceKey): Boolean = try {
+        val detail = when (key) {
+            DeviceKey.STEPPER -> {
+                val status = requireStepper().readStatus(timeoutMs = 250, retries = 1)
+                "状态字 0x%04X（%s）".format(status.raw, status.text)
+            }
+            DeviceKey.RESISTANCE -> {
+                val snapshot = requireResistance().readChannels(timeoutMs = 250, retries = 1)
+                snapshot.summary
+            }
+            DeviceKey.WEIGHT -> requireWeight().readWeight(timeoutMs = 250, retries = 1).text
         }
+        setDevice(key, DeviceState.ONLINE, detail, "")
+        failures[key] = 0
+        true
+    } catch (e: Exception) {
+        setDevice(key, DeviceState.OFFLINE, "", CommErrors.describe(e))
+        false
+    }
+
+    fun reconnectAll() {
+        if (master == null) return
         viewModelScope.launch {
-            try {
-                val info = currentDriver.readDeviceInfo()
-                _state.update { it.copy(deviceInfo = info, stats = master?.stats ?: it.stats) }
-                appendLog(LogDirection.INFO, "", "自检通过：每圈指令数 ${info.pulsesPerRev}，编码器线数 ${info.encoderLines}，母线 ${info.busVoltage} V")
-                showToast("自检完成")
-            } catch (error: Throwable) {
-                val message = CommErrors.describe(error)
-                _state.update { it.copy(stats = master?.stats ?: it.stats) }
-                appendLog(LogDirection.ERROR, "", "自检失败：$message")
-                showToast("自检失败：$message")
+            val results = probeAll()
+            val offline = results.filter { !it.second }.map { it.first }
+            if (offline.isEmpty()) {
+                pollOnce()
+                appendLog("INFO", "", "三台从机均已在线")
+            } else {
+                showOfflineAlert(offline, "仍有从机无响应", "请检查对应设备的供电与 485 接线后重试。")
             }
         }
     }
 
-    fun readParam(code: String) {
-        val currentDriver = driver ?: run {
-            _state.update { it.copy(paramError = "请先连接驱动器") }
-            return
-        }
+    fun reconnectDevice(key: DeviceKey) {
+        if (master == null) return
         viewModelScope.launch {
-            try {
-                val result = currentDriver.readParam(code)
-                _state.update { it.copy(paramResult = result, paramError = null) }
-                appendLog(LogDirection.INFO, "", "读取 ${result.code}（${result.addressText}）= ${result.value}")
-            } catch (error: Throwable) {
-                _state.update { it.copy(paramError = CommErrors.describe(error), paramResult = null) }
+            if (probeOne(key)) {
+                appendLog("INFO", "", "${key.short} 重连成功")
+                pollOnce()
+            } else {
+                showOfflineAlert(listOf(key), "${key.short} 仍未响应", "可检查接线后重试，或忽略该设备只用其余设备工作。")
             }
         }
     }
 
-    // ---------------------------------------------------------------------
-    // 扫描
-    // ---------------------------------------------------------------------
-
-    fun scanSlaves() {
-        if (isScanning) return
-        val connection = _state.value.connection
-        isScanning = true
-        viewModelScope.launch {
-            try {
-                closeTransport()
-                _state.update {
-                    it.copy(
-                        connection = it.connection.copy(status = ConnectionStatus.DISCONNECTED, error = null),
-                        scan = ScanState(running = true, done = 0, total = 31, message = "扫描站号 1~31（${connection.serialConfig.displayText}）…"),
-                    )
-                }
-                val scanTransport: SerialTransport = when (connection.mode) {
-                    TransportMode.MOCK -> MockCl257rTransport(1)
-                    TransportMode.SERIAL -> TtySerialTransport(connection.nodePath)
-                }
-                val scanMaster = ModbusMaster(scanTransport, timeoutMs = 60, retries = 0)
-                scanMaster.attach()
-                scanTransport.open(connection.serialConfig)
-                try {
-                    val scanDriver = Cl257rDriver(scanMaster, slaveId = 1)
-                    val hits = scanDriver.scanSlaves(
-                        from = 1,
-                        to = 31,
-                        timeoutMs = 60,
-                        onProgress = { progress ->
-                            _state.update { it.copy(scan = it.scan.copy(done = progress.done, total = progress.total)) }
-                        },
-                        shouldStop = { !isScanning },
-                    )
-                    _state.update {
-                        it.copy(
-                            scan = it.scan.copy(
-                                running = false,
-                                done = 31,
-                                total = 31,
-                                hits = hits,
-                                message = if (hits.isEmpty()) {
-                                    "未找到从站：请检查 A/B 接线、站号拨码与波特率"
-                                } else {
-                                    "找到 ${hits.size} 个从站：" + hits.joinToString("、") { hit -> hit.slaveId.toString() }
-                                },
-                            ),
-                        )
-                    }
-                } finally {
-                    runCatching { scanTransport.close() }
-                }
-            } catch (error: Throwable) {
-                val message = CommErrors.describe(error)
-                _state.update { it.copy(scan = it.scan.copy(running = false, message = message)) }
-                showToast("扫描失败：$message")
-            } finally {
-                isScanning = false
-            }
+    fun toggleIgnore(key: DeviceKey) {
+        val current = _state.value.devices[key]
+        if (current?.state == DeviceState.IGNORED) {
+            setDevice(key, DeviceState.OFFLINE, "", "已重新启用，等待重连")
+            reconnectDevice(key)
+        } else {
+            setDevice(key, DeviceState.IGNORED, "已忽略（不参与轮询）", "")
+            appendLog("INFO", "", "${key.short} 已忽略")
         }
     }
 
-    fun cancelScan() {
-        isScanning = false
+    fun dismissOfflineAlert() {
+        _state.update { it.copy(offlineAlert = emptyList()) }
     }
 
-    fun applyScanHit(hit: ScanHit) {
-        setSlaveId(hit.slaveId)
-        showToast("已应用站号 ${hit.slaveId}")
-        connect()
+    fun ignoreOfflineDevices() {
+        _state.value.offlineAlert.forEach { status ->
+            if (_state.value.devices[status.key]?.state == DeviceState.OFFLINE) {
+                setDevice(status.key, DeviceState.IGNORED, "已忽略（不参与轮询）", "")
+            }
+        }
+        _state.update { it.copy(offlineAlert = emptyList()) }
     }
 
-    // ---------------------------------------------------------------------
-    // 监控轮询
-    // ---------------------------------------------------------------------
+    private fun showOfflineAlert(keys: List<DeviceKey>, title: String, message: String) {
+        val items = keys.map { key ->
+            DeviceStatus(
+                key = key,
+                state = DeviceState.OFFLINE,
+                error = _state.value.devices[key]?.error?.ifBlank { title } ?: title,
+                detail = message,
+            )
+        }
+        _state.update { it.copy(offlineAlert = items) }
+    }
+
+    private fun resetDeviceStates() {
+        _state.update { it.copy(devices = DeviceKey.entries.associateWith { key -> DeviceStatus(key) }) }
+    }
+
+    private fun setDevice(key: DeviceKey, state: DeviceState, detail: String, error: String) {
+        _state.update {
+            it.copy(
+                devices = it.devices + (key to DeviceStatus(key, state, detail, error, System.currentTimeMillis())),
+            )
+        }
+    }
+
+    /* ------------------------------ 轮询 ------------------------------ */
 
     private fun startPolling() {
         pollJob?.cancel()
-        if (!_state.value.polling.enabled) return
         pollJob = viewModelScope.launch {
             while (isActive) {
-                delay(_state.value.polling.intervalMs)
-                if (_state.value.connection.status == ConnectionStatus.CONNECTED) refreshMonitor()
+                pollOnce()
+                delay(AppConfig.POLL_INTERVAL_MS)
             }
         }
     }
 
-    private suspend fun refreshMonitor() {
-        val currentDriver = driver ?: return
-        try {
-            val snapshot = currentDriver.readMonitor()
+    private suspend fun pollOnce() {
+        if (motionBusy) return
+        pollStepper()
+        pollWeight()
+        pollResistance()
+        master?.let { m ->
             _state.update {
                 it.copy(
-                    monitor = snapshot,
-                    stats = master?.stats ?: it.stats,
-                    polling = it.polling.copy(failures = 0),
+                    stats = StatsView(
+                        requests = m.stats.requests,
+                        responses = m.stats.responses,
+                        timeouts = m.stats.timeouts,
+                        crcErrors = m.stats.crcErrors,
+                        lastRttMs = m.stats.lastRttMs,
+                    ),
                 )
             }
-        } catch (error: Throwable) {
-            val failures = _state.value.polling.failures + 1
+        }
+    }
+
+    private suspend fun pollStepper() {
+        val s = stepper ?: return
+        if (_state.value.devices[DeviceKey.STEPPER]?.state == DeviceState.IGNORED) return
+        try {
+            val monitor = s.readMonitor()
+            failures[DeviceKey.STEPPER] = 0
+            setDevice(
+                DeviceKey.STEPPER,
+                DeviceState.ONLINE,
+                "状态字 0x%04X（%s）".format(monitor.status.raw, monitor.status.text),
+                "",
+            )
             _state.update {
-                it.copy(polling = it.polling.copy(failures = failures), stats = master?.stats ?: it.stats)
+                it.copy(
+                    monitor = MonitorSnapshotView(
+                        statusWord = monitor.status.raw,
+                        statusText = monitor.status.text,
+                        givenPosition = monitor.givenPosition,
+                        feedbackPosition = monitor.feedbackPosition,
+                        positionMm = monitor.positionMm,
+                        busVoltage = monitor.busVoltage,
+                        errorCode = monitor.errorCode,
+                    ),
+                    snapshot = it.snapshot.copy(
+                        stepperStatus = monitor.status.raw,
+                        positionMm = monitor.positionMm,
+                    ),
+                )
             }
-            if (failures == 3) {
-                val message = CommErrors.describe(error)
-                appendLog(LogDirection.ERROR, "", "监控读取连续失败：$message")
-                showToast("通信异常：$message")
+        } catch (e: Exception) {
+            handleFailure(DeviceKey.STEPPER, e)
+        }
+    }
+
+    private suspend fun pollWeight() {
+        val w = weight ?: return
+        if (_state.value.devices[DeviceKey.WEIGHT]?.state == DeviceState.IGNORED) return
+        try {
+            val reading = w.readWeight(timeoutMs = 400, retries = 1)
+            failures[DeviceKey.WEIGHT] = 0
+            setDevice(DeviceKey.WEIGHT, DeviceState.ONLINE, reading.text, "")
+            _state.update {
+                it.copy(snapshot = it.snapshot.copy(weightKg = reading.kg, weightRaw = reading.raw))
+            }
+        } catch (e: Exception) {
+            handleFailure(DeviceKey.WEIGHT, e)
+        }
+    }
+
+    private suspend fun pollResistance() {
+        val r = resistance ?: return
+        if (_state.value.devices[DeviceKey.RESISTANCE]?.state == DeviceState.IGNORED) return
+        try {
+            val snapshot = r.readChannels(timeoutMs = 400, retries = 1)
+            failures[DeviceKey.RESISTANCE] = 0
+            setDevice(DeviceKey.RESISTANCE, DeviceState.ONLINE, snapshot.summary, "")
+            _state.update {
+                it.copy(snapshot = it.snapshot.copy(resistanceOhm = snapshot.channels.firstOrNull()?.ohms))
+            }
+        } catch (e: Exception) {
+            handleFailure(DeviceKey.RESISTANCE, e)
+        }
+    }
+
+    private fun handleFailure(key: DeviceKey, error: Throwable) {
+        val count = (failures[key] ?: 0) + 1
+        failures[key] = count
+        val message = CommErrors.describe(error)
+        if (count == 1) appendLog("ERR", "", "${key.short} 通信失败 1 次：$message")
+        if (count < 3) return
+
+        val wasOnline = _state.value.devices[key]?.state == DeviceState.ONLINE
+        setDevice(key, DeviceState.OFFLINE, "", message)
+        if (wasOnline) {
+            appendLog("ERR", "", "${key.short} 失联：$message")
+            showOfflineAlert(listOf(key), "${key.short} 失联", "运行中该设备不再应答，可重试或忽略后继续。")
+        }
+    }
+
+    /* ------------------------------ 运动控制 ------------------------------ */
+
+    fun jogStep(direction: Int) {
+        if (!motionReady()) return
+        viewModelScope.launch {
+            motionBusy = true
+            _state.update { it.copy(motionBusy = true, lastMotionNote = if (direction > 0) "上升 0.1 mm" else "下降 0.1 mm") }
+            try {
+                requireStepper().startRelativeMove(
+                    AppConfig.mmToCounts(AppConfig.TRAVEL_STEP_MM * direction),
+                    AppConfig.TRAVEL_SPEED_RPM,
+                    AppConfig.ACCEL_MS,
+                    AppConfig.DECEL_MS,
+                )
+                requireStepper().waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                pollOnce()
+            } catch (e: Exception) {
+                appendLog("ERR", "", "点动失败：${CommErrors.describe(e)}")
+            } finally {
+                motionBusy = false
+                _state.update { it.copy(motionBusy = false) }
             }
         }
     }
 
-    // ---------------------------------------------------------------------
-    // 日志与提示
-    // ---------------------------------------------------------------------
-
-    private fun collectEvents(currentMaster: ModbusMaster) {
-        eventJob?.cancel()
-        eventJob = viewModelScope.launch {
-            currentMaster.events.collect { event ->
-                when (event) {
-                    is ModbusEvent.Tx -> appendLog(LogDirection.TX, event.frame.toHexString(), ModbusRtu.describe(event.frame, true))
-                    is ModbusEvent.Rx -> appendLog(
-                        LogDirection.RX,
-                        event.frame.toHexString(),
-                        ModbusRtu.describe(event.frame, false) + "　" + String.format(Locale.CHINA, "%.1f ms", event.rttMs),
-                    )
-                    is ModbusEvent.Retry -> appendLog(LogDirection.INFO, "", "第 ${event.attempt} 次重试（${event.reason ?: "原因未知"}）")
-                    is ModbusEvent.Failure -> appendLog(LogDirection.ERROR, "", event.error.message ?: event.error::class.simpleName ?: "通信错误")
-                    is ModbusEvent.BadFrame -> appendLog(LogDirection.ERROR, event.frame.toHexString(), "收到 CRC 校验错误的帧")
-                    is ModbusEvent.Unsolicited -> appendLog(LogDirection.INFO, event.bytes.toHexString(), "收到未请求的数据（已忽略）")
+    /** 长按连续运动：下发一段较长的相对定位，松开时 jogStop 停止 */
+    fun jogStart(direction: Int) {
+        if (!motionReady()) return
+        viewModelScope.launch {
+            motionBusy = true
+            jogActive = true
+            _state.update {
+                it.copy(
+                    motionBusy = true,
+                    lastMotionNote = if (direction > 0) "连续上升中…（松开停止）" else "连续下降中…（松开停止）",
+                )
+            }
+            try {
+                requireStepper().startRelativeMove(
+                    AppConfig.mmToCounts(AppConfig.JOG_HOLD_TRAVEL_MM * direction),
+                    AppConfig.TRAVEL_SPEED_RPM,
+                    AppConfig.ACCEL_MS,
+                    AppConfig.DECEL_MS,
+                )
+                jogTimer?.cancel()
+                jogTimer = viewModelScope.launch {
+                    delay(AppConfig.JOG_MAX_HOLD_MS)
+                    jogStop()
                 }
-                _state.update { it.copy(stats = currentMaster.stats) }
+            } catch (e: Exception) {
+                jogActive = false
+                motionBusy = false
+                _state.update { it.copy(motionBusy = false) }
+                appendLog("ERR", "", "连续运动失败：${CommErrors.describe(e)}")
             }
         }
     }
 
-    private fun appendLog(direction: LogDirection, hex: String, note: String) {
-        val entry = LogEntry(timeFormat.format(Date()), direction, hex, note)
-        _state.update { current ->
-            val next = (current.logs + entry).takeLast(LOG_CAPACITY)
-            current.copy(logs = next)
+    fun jogStop() {
+        jogTimer?.cancel()
+        jogTimer = null
+        if (!jogActive) return
+        jogActive = false
+        viewModelScope.launch {
+            runCatching { requireStepper().stopMotion() }
+            delay(150)
+            motionBusy = false
+            _state.update { it.copy(motionBusy = false, lastMotionNote = "") }
+            pollOnce()
         }
     }
 
-    fun clearLogs() {
-        _state.update { it.copy(logs = emptyList()) }
+    fun zeroAxis() {
+        if (!motionReady()) return
+        viewModelScope.launch {
+            motionBusy = true
+            _state.update { it.copy(motionBusy = true, lastMotionNote = "回零中…") }
+            try {
+                withStepper {
+                    home()
+                    waitHomingDone(AppConfig.HOMING_TIMEOUT_MS)
+                    clearPosition()
+                }
+                adjustTravelTo(0.0)
+                pollOnce()
+                appendLog("INFO", "", "回零完成，位置已清零")
+            } catch (e: Exception) {
+                appendLog("ERR", "", "回零失败：${CommErrors.describe(e)}")
+            } finally {
+                motionBusy = false
+                _state.update { it.copy(motionBusy = false, lastMotionNote = "") }
+            }
+        }
     }
 
-    fun showToast(message: String) {
-        _state.update { it.copy(toast = message) }
+    fun stopAll() {
+        jogTimer?.cancel()
+        jogActive = false
+        viewModelScope.launch {
+            runCatching { requireStepper().stopMotion() }
+            motionBusy = false
+            _state.update { it.copy(motionBusy = false, lastMotionNote = "已停止") }
+            appendLog("INFO", "", "已发送停止指令（控制字 Bit5）")
+        }
     }
 
-    fun clearToast() {
-        _state.update { it.copy(toast = null) }
+    private fun motionReady(): Boolean {
+        if (master == null || stepper == null) {
+            _state.update { it.copy(error = "请先连接串口") }
+            return false
+        }
+        if (_state.value.devices[DeviceKey.STEPPER]?.state != DeviceState.ONLINE) {
+            _state.update { it.copy(error = "步进驱动器不在线，无法运动") }
+            return false
+        }
+        if (motionBusy) return false
+        return true
     }
 
-    fun clearParamResult() {
-        _state.update { it.copy(paramResult = null, paramError = null) }
+    /* ------------------------------ 工艺参数 ------------------------------ */
+
+    fun adjustTravel(delta: Double) {
+        val next = (_state.value.process.travelMm + delta).coerceIn(0.0, AppConfig.MAX_TRAVEL_MM)
+        adjustTravelTo((next * 100).toInt() / 100.0)
     }
 
-    companion object {
-        private const val LOG_CAPACITY = 400
+    private fun adjustTravelTo(value: Double) {
+        val next = value.coerceIn(0.0, AppConfig.MAX_TRAVEL_MM)
+        _state.update { it.copy(process = it.process.copy(travelMm = next)) }
     }
+
+    fun adjustForce(delta: Double) {
+        val next = ((_state.value.process.forceKg + delta).coerceIn(0.0, 50.0) * 1000).toInt() / 1000.0
+        _state.update { it.copy(process = it.process.copy(forceKg = next)) }
+    }
+
+    fun adjustHold(delta: Double) {
+        val next = ((_state.value.process.holdSec + delta).coerceIn(0.0, 99.9) * 10).toInt() / 10.0
+        _state.update { it.copy(process = it.process.copy(holdSec = next)) }
+    }
+
+    fun saveConditions() {
+        recordsStore.saveProcess(_state.value.process)
+        appendLog("INFO", "", "工艺参数已保存")
+    }
+
+    /* ------------------------------ 测试流程 ------------------------------ */
+
+    fun startTest() {
+        val s = _state.value
+        if (motionBusy || testJob?.isActive == true) return
+        if (s.devices[DeviceKey.STEPPER]?.state != DeviceState.ONLINE ||
+            s.devices[DeviceKey.WEIGHT]?.state != DeviceState.ONLINE ||
+            s.devices[DeviceKey.RESISTANCE]?.state != DeviceState.ONLINE
+        ) {
+            _state.update { it.copy(error = "三台设备需全部在线才能开始测试") }
+            return
+        }
+        val process = s.process
+        if (process.travelMm <= 0.0) {
+            _state.update { it.copy(error = "请先用「进量」设置行程") }
+            return
+        }
+        if (process.forceKg <= 0.0) {
+            _state.update { it.copy(error = "请先设置受力值") }
+            return
+        }
+        if (process.travelMm > AppConfig.MAX_TRAVEL_MM - AppConfig.SAFE_MARGIN_MM) {
+            _state.update { it.copy(error = "行程超出安全上限") }
+            return
+        }
+
+        testJob = viewModelScope.launch {
+            motionBusy = true
+            _state.update {
+                it.copy(
+                    motionBusy = true,
+                    error = null,
+                    test = TestRun(TestPhase.MOVING, "压接中…（目标 %.2f mm）".format(process.travelMm)),
+                )
+            }
+            appendLog(
+                "INFO", "",
+                "开始测试：行程 %.2f mm，受力 %.3f kg，保持 %.1f 秒".format(process.travelMm, process.forceKg, process.holdSec),
+            )
+            try {
+                withStepper {
+                    startRelativeMove(
+                        AppConfig.mmToCounts(process.travelMm),
+                        AppConfig.TRAVEL_SPEED_RPM,
+                        AppConfig.ACCEL_MS,
+                        AppConfig.DECEL_MS,
+                    )
+                    waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                }
+                pollOnce()
+
+                // 保压
+                val total = process.holdSec.coerceAtLeast(0.1)
+                var elapsed = 0.0
+                while (elapsed < total) {
+                    delay(100)
+                    elapsed += 0.1
+                    _state.update {
+                        it.copy(
+                            test = it.test.copy(
+                                phase = TestPhase.HOLDING,
+                                message = "保压中…剩余 %.1f 秒".format((total - elapsed).coerceAtLeast(0.0)),
+                            ),
+                        )
+                    }
+                }
+                pollOnce()
+
+                // 判定
+                val pressure = _state.value.snapshot.weightKg ?: 0.0
+                val resistance = _state.value.snapshot.resistanceOhm
+                val forceOk = kotlin.math.abs(pressure - process.forceKg) <= AppConfig.FORCE_TOLERANCE_KG
+                val resistanceOk = resistance != null &&
+                    resistance >= AppConfig.RESISTANCE_MIN_OHM &&
+                    resistance <= AppConfig.RESISTANCE_MAX_OHM
+                val pass = forceOk && resistanceOk
+
+                // 复位
+                _state.update { it.copy(test = it.test.copy(phase = TestPhase.RETURNING, message = "复位中…")) }
+                withStepper {
+                    startAbsoluteMove(
+                        0,
+                        AppConfig.TRAVEL_SPEED_RPM,
+                        AppConfig.ACCEL_MS,
+                        AppConfig.DECEL_MS,
+                    )
+                    waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                }
+                pollOnce()
+
+                // 记录
+                val record = TestRecord(
+                    seq = recordsStore.nextSeq(_state.value.records),
+                    time = recordsStore.nowText(),
+                    travelMm = process.travelMm,
+                    forceKg = process.forceKg,
+                    holdSec = process.holdSec,
+                    pressureKg = pressure,
+                    resistanceOhm = resistance ?: 0.0,
+                    pass = pass,
+                )
+                val records = recordsStore.append(record)
+                _state.update {
+                    it.copy(
+                        records = records,
+                        test = it.test.copy(
+                            phase = TestPhase.DONE,
+                            message = if (pass) "测试完成：合格" else "测试完成：不合格",
+                            pass = pass,
+                            pressureKg = pressure,
+                            resistanceOhm = resistance,
+                        ),
+                    )
+                }
+                appendLog("INFO", "", "测试完成 #${record.seq}：压力 %.3f kg，电阻 %s，%s".format(
+                    pressure, resistance?.let { "%.1f Ω".format(it) } ?: "-", if (pass) "合格" else "不合格"))
+            } catch (e: Exception) {
+                val message = CommErrors.describe(e)
+                _state.update { it.copy(test = TestRun(TestPhase.ERROR, "测试中断：$message")) }
+                appendLog("ERR", "", "测试中断：$message")
+                runCatching {
+                    withStepper {
+                        startAbsoluteMove(0, AppConfig.TRAVEL_SPEED_RPM)
+                        waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                    }
+                }
+            } finally {
+                motionBusy = false
+                _state.update { it.copy(motionBusy = false) }
+            }
+        }
+    }
+
+    /* ------------------------------ 记录与日志 ------------------------------ */
+
+    fun exportRecords() {
+        val records = _state.value.records
+        if (records.isEmpty()) {
+            _state.update { it.copy(lastExport = "暂无记录可导出") }
+            return
+        }
+        val path = runCatching { recordsStore.exportCsv(records).absolutePath }.getOrNull()
+        _state.update { it.copy(lastExport = path ?: "导出失败") }
+    }
+
+    fun clearExportNote() {
+        _state.update { it.copy(lastExport = null) }
+    }
+
+    private fun bindLog(master: ModbusMaster) {
+        logJob?.cancel()
+        logJob = viewModelScope.launch {
+            master.events.collect { event ->
+                when (event) {
+                    is ModbusEvent.Tx -> appendLog("TX", event.frame.toHex(), "发送")
+                    is ModbusEvent.Rx -> appendLog("RX", event.frame.toHex(), "应答 %.1f ms".format(event.rttMs))
+                    is ModbusEvent.Retry -> appendLog("INFO", "", "第 ${event.attempt} 次重试（${event.reason ?: ""}）")
+                    is ModbusEvent.BadFrame -> appendLog("ERR", event.frame.toHex(), "CRC 校验失败")
+                    is ModbusEvent.Failure -> appendLog("ERR", "", event.error.message ?: "通信错误")
+                    is ModbusEvent.Unsolicited -> appendLog("INFO", event.bytes.toHex(), "未请求的数据")
+                    is ModbusEvent.Discarded -> appendLog("INFO", event.bytes.toHex(), "超时后的迟到数据（已丢弃）")
+                }
+            }
+        }
+    }
+
+    private fun appendLog(direction: String, hex: String, note: String) {
+        val entry = LogEntry(
+            time = SimpleDateFormat("HH:mm:ss.SSS", Locale.CHINA).format(Date()),
+            direction = direction,
+            hex = hex,
+            note = note,
+        )
+        synchronized(logRing) {
+            logRing.addFirst(entry)
+            while (logRing.size > 400) logRing.removeLast()
+        }
+        _state.update { it.copy(log = logRing.toList()) }
+    }
+
+    fun clearLog() {
+        synchronized(logRing) { logRing.clear() }
+        _state.update { it.copy(log = emptyList()) }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    /* ------------------------------ 辅助 ------------------------------ */
+
+    private fun requireStepper(): Cl257rDriver = stepper ?: throw IllegalStateException("串口未连接")
+    private fun requireResistance(): ResistanceModuleDriver = resistance ?: throw IllegalStateException("串口未连接")
+    private fun requireWeight(): Y201Driver = weight ?: throw IllegalStateException("串口未连接")
+
+    private suspend fun <T> withStepper(block: suspend Cl257rDriver.() -> T): T =
+        requireStepper().block()
+
+    private fun ByteArray.toHex(): String =
+        joinToString(" ") { "%02X".format(it) }
 }

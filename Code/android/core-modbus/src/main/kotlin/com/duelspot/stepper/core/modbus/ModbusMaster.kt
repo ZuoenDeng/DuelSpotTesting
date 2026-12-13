@@ -21,6 +21,7 @@ data class ModbusStats(
     val crcErrors: Int = 0,
     val exceptions: Int = 0,
     val retries: Int = 0,
+    val discarded: Int = 0,
     val lastRttMs: Double? = null,
     val lastError: String? = null,
 ) {
@@ -36,20 +37,22 @@ sealed interface ModbusEvent {
     data class Failure(val error: Throwable) : ModbusEvent
     data class BadFrame(val frame: ByteArray) : ModbusEvent
     data class Unsolicited(val bytes: ByteArray) : ModbusEvent
+    data class Discarded(val bytes: ByteArray) : ModbusEvent
 }
 
 /**
  * Modbus RTU 主站（半双工事务模型）。
  *
- *  - 用 Mutex 串行化事务：RS485 同一时刻只允许一个请求在途；
- *  - 用 Channel 收集接收字节，按功能码推断帧长并校验 CRC；
- *  - 负责超时、重试、从站异常，并向 UI 广播统计与事件。
+ *  - Mutex 串行化事务：RS485 同一时刻只允许一个请求在途；
+ *  - 每帧之后留 `interFrameGapMs` 间隔（R-X08 在其它从机通信后需约 10 ms 才能应答）；
+ *  - 超时后丢弃一小段时间内的迟到字节，避免污染下一帧；
+ *  - 0x06 写单寄存器的应答与请求完全相同，不能当作回显剥掉。
  */
 class ModbusMaster(
     private val transport: SerialTransport,
     var timeoutMs: Long = 300,
     var retries: Int = 1,
-    private val interFrameGapMs: Long = 3,
+    private val interFrameGapMs: Long = 10,
 ) {
 
     private val mutex = Mutex()
@@ -60,6 +63,10 @@ class ModbusMaster(
     @Volatile
     var stats: ModbusStats = ModbusStats()
         private set
+
+    /** 超时后的静默窗口：丢弃迟到的应答字节 */
+    @Volatile
+    private var drainUntilMs: Long = 0
 
     fun attach() {
         transport.setDataCallback { chunk -> inbox.trySend(chunk) }
@@ -114,52 +121,57 @@ class ModbusMaster(
         val timeout = timeoutMs ?: this.timeoutMs
         val maxAttempts = (retriesOverride ?: this.retries).coerceAtLeast(0) + 1
         return mutex.withLock {
-            var lastError: Throwable? = null
-            for (attempt in 0 until maxAttempts) {
-                if (attempt > 0) {
-                    stats = stats.copy(retries = stats.retries + 1)
-                    _events.tryEmit(ModbusEvent.Retry(attempt, lastError?.message))
-                    delay(interFrameGapMs)
-                }
-                stats = stats.copy(requests = stats.requests + 1)
-                _events.tryEmit(ModbusEvent.Tx(adu))
-                try {
-                    val startedAt = System.nanoTime()
-                    val frame = withTimeoutOrNull(timeout) { awaitFrame(adu) }
-                        ?: throw ModbusTimeoutException(
-                            "应答超时（${timeout} ms，站号 ${adu[0].toInt() and 0xFF}）",
+            try {
+                var lastError: Throwable? = null
+                for (attempt in 0 until maxAttempts) {
+                    if (attempt > 0) {
+                        stats = stats.copy(retries = stats.retries + 1)
+                        _events.tryEmit(ModbusEvent.Retry(attempt, lastError?.message))
+                    }
+                    stats = stats.copy(requests = stats.requests + 1)
+                    _events.tryEmit(ModbusEvent.Tx(adu))
+                    try {
+                        val startedAt = System.nanoTime()
+                        val frame = withTimeoutOrNull(timeout) { awaitFrame(adu) }
+                            ?: throw ModbusTimeoutException(
+                                "应答超时（${timeout} ms，站号 ${adu[0].toInt() and 0xFF}）",
+                            )
+                        val rttMs = (System.nanoTime() - startedAt) / 1_000_000.0
+                        if (!Crc16.isValid(frame)) {
+                            stats = stats.copy(crcErrors = stats.crcErrors + 1)
+                            _events.tryEmit(ModbusEvent.BadFrame(frame))
+                            throw ModbusCrcException("CRC 校验失败：${frame.toHexString()}", frame)
+                        }
+                        val parsed = parse(frame)
+                        stats = stats.copy(
+                            responses = stats.responses + 1,
+                            lastRttMs = rttMs,
+                            lastError = null,
                         )
-                    val rttMs = (System.nanoTime() - startedAt) / 1_000_000.0
-                    if (!Crc16.isValid(frame)) {
-                        stats = stats.copy(crcErrors = stats.crcErrors + 1)
-                        _events.tryEmit(ModbusEvent.BadFrame(frame))
-                        throw ModbusCrcException("CRC 校验失败：${frame.toHexString()}", frame)
+                        _events.tryEmit(ModbusEvent.Rx(frame, rttMs))
+                        return@withLock parsed
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ModbusSlaveException) {
+                        stats = stats.copy(exceptions = stats.exceptions + 1, lastError = e.message)
+                        _events.tryEmit(ModbusEvent.Failure(e))
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        if (e is ModbusTimeoutException) {
+                            stats = stats.copy(timeouts = stats.timeouts + 1)
+                            // 迟到应答的静默窗口
+                            drainUntilMs = System.currentTimeMillis() + maxOf(80L, interFrameGapMs * 4)
+                        }
+                        stats = stats.copy(lastError = e.message)
+                        _events.tryEmit(ModbusEvent.Failure(e))
+                        if (attempt == maxAttempts - 1) throw e
                     }
-                    val parsed = parse(frame)
-                    stats = stats.copy(
-                        responses = stats.responses + 1,
-                        lastRttMs = rttMs,
-                        lastError = null,
-                    )
-                    _events.tryEmit(ModbusEvent.Rx(frame, rttMs))
-                    return@withLock parsed
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: ModbusSlaveException) {
-                    stats = stats.copy(exceptions = stats.exceptions + 1, lastError = e.message)
-                    _events.tryEmit(ModbusEvent.Failure(e))
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                    if (e is ModbusTimeoutException) {
-                        stats = stats.copy(timeouts = stats.timeouts + 1)
-                    }
-                    stats = stats.copy(lastError = e.message)
-                    _events.tryEmit(ModbusEvent.Failure(e))
-                    if (attempt == maxAttempts - 1) throw e
                 }
+                throw lastError ?: IllegalStateException("事务执行失败")
+            } finally {
+                delay(interFrameGapMs)
             }
-            throw lastError ?: IllegalStateException("事务执行失败")
         }
     }
 
@@ -172,8 +184,17 @@ class ModbusMaster(
         var buffer = ByteArray(0)
         while (true) {
             val chunk = inbox.receive()
+            // 超时后的静默窗口：迟到帧直接丢弃
+            if (System.currentTimeMillis() < drainUntilMs) {
+                stats = stats.copy(discarded = stats.discarded + 1)
+                _events.tryEmit(ModbusEvent.Discarded(chunk))
+                continue
+            }
             buffer += chunk
-            buffer = stripEcho(buffer, adu)
+            // 0x06 的应答与请求完全相同，不能当回显剥掉
+            if ((adu[1].toInt() and 0xFF) != ModbusFunction.WRITE_SINGLE) {
+                buffer = stripEcho(buffer, adu)
+            }
             if (buffer.isEmpty()) continue
             val total = ModbusRtu.frameLength(buffer)
             if (total == 0 || buffer.size < total) continue
