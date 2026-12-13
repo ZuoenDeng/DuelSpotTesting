@@ -167,6 +167,8 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.SerialToolActivity::class.java)) }) { Text("串口收发测试（对测）") }
         Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.RemoteDebugActivity::class.java)) }) { Text("远程调试通道（VPS）") }
+        Spacer(Modifier.height(6.dp))
         Text(
             "状态：${state.connText}｜${AppConfig.BAUD_RATE} 8N1｜${AppConfig.FRAME_GAP_MS} ms 帧间隔",
             fontSize = 11.sp,
