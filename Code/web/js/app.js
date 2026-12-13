@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -43,6 +43,8 @@ import {
   downloadCsv,
   nextSeq,
 } from './data/records-store.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -278,6 +280,8 @@ class AppController {
       this.#bindMasterEvents(master);
       master.attach();
       await transport.open({ ...FIXED_SERIAL });
+      // 总线刚打开时设备/适配器需要短暂稳定，避免首帧丢失被误判离线
+      await sleep(200);
 
       this.#transport = transport;
       this.#master = master;
@@ -347,19 +351,26 @@ class AppController {
   /** 逐台探测三台从机，返回 [{key, online, detail, ms}] */
   async #probeAll() {
     const results = [];
+    // 首帧偶发丢失：失败后隔一小段再试一次，仍失败才判离线
     const probe = async (key, action) => {
       const startedAt = Date.now();
-      try {
-        const detail = await action();
-        results.push({ key, online: true, detail, ms: Date.now() - startedAt });
-        this.#setDeviceStatus(key, { state: 'online', detail, error: '', at: Date.now() });
-        this.#failures[key] = 0;
-        this.#skipUntil[key] = 0;
-      } catch (err) {
-        const error = describeCommError(err);
-        results.push({ key, online: false, detail: error, ms: Date.now() - startedAt });
-        this.#setDeviceStatus(key, { state: 'offline', detail: '', error, at: Date.now() });
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const detail = await action();
+          results.push({ key, online: true, detail, ms: Date.now() - startedAt });
+          this.#setDeviceStatus(key, { state: 'online', detail, error: '', at: Date.now() });
+          this.#failures[key] = 0;
+          this.#skipUntil[key] = 0;
+          return;
+        } catch (err) {
+          lastError = err;
+          if (attempt === 0) await sleep(150);
+        }
       }
+      const error = describeCommError(lastError);
+      results.push({ key, online: false, detail: error, ms: Date.now() - startedAt });
+      this.#setDeviceStatus(key, { state: 'offline', detail: '', error, at: Date.now() });
     };
 
     if (this.#stepper) {
