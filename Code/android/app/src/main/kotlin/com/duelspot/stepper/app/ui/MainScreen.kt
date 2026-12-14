@@ -269,7 +269,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                         enabled = !state.motionBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.width(170.dp).height(130.dp),
+                        modifier = Modifier.width(170.dp).height(118.dp),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("▶", fontSize = 22.sp)
@@ -281,12 +281,12 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                         OutlinedButton(
                             onClick = { viewModel.saveConditions() },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(60.dp),
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
                         ) { Text("保存条件") }
                         OutlinedButton(
                             onClick = onBrowse,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(60.dp),
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
                         ) { Text("浏览数据") }
                     }
                 }
@@ -327,7 +327,7 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.width(50.dp).height(44.dp),
+        modifier = Modifier.width(50.dp).height(40.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
     ) {
         Text(label, fontSize = 13.sp, color = BrandBlue, maxLines = 1, softWrap = false)
@@ -378,7 +378,7 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
         }
 
         BigValueCard("测力值", "%.3f".format(state.snapshot.weightKg ?: 0.0), "kg")
-        BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0), "Ω")
+        BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω")
 
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -456,12 +456,13 @@ private fun BigValueCard(title: String, value: String, unit: String) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp)) {
             Text(title, fontSize = 13.sp, color = TextSecondary)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = TextPrimary, fontFamily = FontFamily.Monospace)
+                Text(value, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TextPrimary, fontFamily = FontFamily.Monospace)
                 Spacer(Modifier.width(8.dp))
                 Text(unit, fontSize = 16.sp, color = TextSecondary, modifier = Modifier.padding(bottom = 6.dp))
             }
@@ -623,7 +624,7 @@ private fun SectionTitle(title: String, subtitle: String) {
 private fun ValueBox(text: String, unit: String, modifier: Modifier = Modifier) {
     Row(
         modifier
-            .height(56.dp)
+            .height(48.dp)
             .background(FieldBackground, RoundedCornerShape(10.dp))
             .border(1.dp, BorderColor, RoundedCornerShape(10.dp)),
         verticalAlignment = Alignment.CenterVertically,
