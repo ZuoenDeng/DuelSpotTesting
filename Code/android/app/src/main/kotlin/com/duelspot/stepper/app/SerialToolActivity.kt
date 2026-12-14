@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,6 +84,7 @@ private val RS485_MODES = listOf(
 @Composable
 private fun SerialToolScreen() {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val port = remember { SerialToolPort() }
 
@@ -140,7 +144,13 @@ private fun SerialToolScreen() {
         status = if (written >= 0) "已发送 ${bytes.size} 字节：${bytes.joinToString(" ") { "%02X".format(it) }}" else "发送失败"
     }
 
-    Column(Modifier.fillMaxSize().background(PageBackground).padding(12.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(PageBackground)
+            .padding(12.dp)
+            .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("串口收发测试", fontSize = 20.sp, color = TextPrimary)
             Spacer(Modifier.width(12.dp))
@@ -155,8 +165,9 @@ private fun SerialToolScreen() {
             // 左：参数
             Column(
                 Modifier.width(380.dp).fillMaxHeight()
-                    .background(Color.White, RoundedCornerShape(10.dp)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .background(Color.White, RoundedCornerShape(10.dp)).padding(12.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Picker("串口", selectedPort.ifBlank { "（无可用串口）" }, ports) { selectedPort = it }
                 Picker("波特率", baud.toString(), BAUD_LIST.map { it.toString() }) { baud = it.toInt() }
@@ -214,7 +225,7 @@ private fun SerialToolScreen() {
                     value = txHex,
                     onValueChange = { txHex = it },
                     label = { Text(if (txIsHex) "发送内容（HEX，如 01 03 00 50 00 02 C4 1A）" else "发送文本") },
-                    modifier = Modifier.fillMaxWidth().height(110.dp),
+                    modifier = Modifier.fillMaxWidth().height(72.dp),
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -420,15 +420,13 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
             }
         }
 
-        BigValueCard("测力值", "%.3f".format(state.snapshot.weightKg ?: 0.0), "kg")
-        BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω")
-
-        Spacer(Modifier.weight(1f))
+        BigValueCard("测力值", "%.3f".format(state.snapshot.weightKg ?: 0.0), "kg", Modifier.weight(1f))
+        BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω", Modifier.weight(1f))
 
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.height(112.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(12.dp)) {
                 Text("运行状态", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -497,11 +495,11 @@ private fun HoldJogButton(label: String, direction: Int, viewModel: CommViewMode
 }
 
 @Composable
-private fun BigValueCard(title: String, value: String, unit: String) {
+private fun BigValueCard(title: String, value: String, unit: String, modifier: Modifier = Modifier) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp)) {
             Text(title, fontSize = 13.sp, color = TextSecondary)
