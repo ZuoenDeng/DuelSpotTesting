@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,12 +60,15 @@ import com.duelspot.stepper.app.DeviceKey
 import com.duelspot.stepper.app.TestPhase
 import com.duelspot.stepper.app.TestRecord
 import com.duelspot.stepper.app.UiState
+import com.duelspot.stepper.app.ScreenshotManager
+import com.duelspot.stepper.app.findActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun MainScreen(viewModel: CommViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDrawer by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
@@ -94,7 +98,7 @@ fun MainScreen(viewModel: CommViewModel) {
                         .graphicsLayer(scaleX = scale, scaleY = scale),
                 ) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        TopBar(state, onOpenComm = { showDrawer = true }, onCheckUpdate = { viewModel.checkUpdate() })
+                        TopBar(state, onOpenComm = { showDrawer = true }, onCheckUpdate = { viewModel.checkUpdate() }, onScreenshot = { context.findActivity()?.let { ScreenshotManager.captureAndUpload(it) } })
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             LeftColumn(state, viewModel) { showRecords = true }
@@ -158,7 +162,7 @@ fun MainScreen(viewModel: CommViewModel) {
 /* ------------------------------ 顶部 ------------------------------ */
 
 @Composable
-private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> Unit) {
+private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> Unit, onScreenshot: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
@@ -195,6 +199,9 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> 
             }
             Spacer(Modifier.width(16.dp))
             Spacer(Modifier.width(10.dp))
+            TextButton(onClick = onScreenshot) {
+                Text("截图", fontSize = 12.sp, color = BrandBlue)
+            }
             TextButton(onClick = onCheckUpdate) {
                 Text("检查更新", fontSize = 12.sp, color = BrandBlue)
             }
