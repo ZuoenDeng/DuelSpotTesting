@@ -63,6 +63,7 @@ import com.duelspot.stepper.app.UiState
 import com.duelspot.stepper.app.ScreenshotManager
 import com.duelspot.stepper.app.findActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -225,13 +226,13 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                 SectionTitle("行程设置", "加减 0.01 mm / 次")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton("归零") { viewModel.clearTravel() }
-                    SmallButton("减") { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) }
+                    RepeatSmallButton("减") { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) }
                     ValueBox(
                         text = "%.2f".format(state.process.travelMm),
                         unit = "mm",
                         modifier = Modifier.weight(1f),
                     )
-                    SmallButton("加") { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) }
+                    RepeatSmallButton("加") { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) }
                 }
             }
         }
@@ -281,12 +282,12 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                         OutlinedButton(
                             onClick = { viewModel.saveConditions() },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
                         ) { Text("保存条件") }
                         OutlinedButton(
                             onClick = onBrowse,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
                         ) { Text("浏览数据") }
                     }
                 }
@@ -313,9 +314,9 @@ private fun StepCard(
             SectionTitle(title, subtitle)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallButton("归零", onZero)
-                SmallButton("减", onDown)
+                RepeatSmallButton("减", onDown)
                 ValueBox(text = value, unit = unit, modifier = Modifier.weight(1f))
-                SmallButton("加", onUp)
+                RepeatSmallButton("加", onUp)
             }
         }
     }
@@ -328,6 +329,38 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.width(50.dp).height(40.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+    ) {
+        Text(label, fontSize = 13.sp, color = BrandBlue, maxLines = 1, softWrap = false)
+    }
+}
+
+/** 小号加减按钮：点按一次，按住 400 ms 后每 90 ms 连续调整（与网页版一致） */
+@Composable
+private fun RepeatSmallButton(label: String, onStep: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    OutlinedButton(
+        onClick = {},
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .width(50.dp)
+            .height(40.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        onStep()
+                        val job = scope.launch {
+                            delay(400)
+                            while (isActive) {
+                                onStep()
+                                delay(90)
+                            }
+                        }
+                        tryAwaitRelease()
+                        job.cancel()
+                    },
+                )
+            },
         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
     ) {
         Text(label, fontSize = 13.sp, color = BrandBlue, maxLines = 1, softWrap = false)
@@ -350,40 +383,52 @@ private fun SquareButton(label: String, onClick: () -> Unit) {
 private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Modifier = Modifier) {
     var stepMenu by remember { mutableStateOf(false) }
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 点动步长（0.01 ~ 5 mm），只影响短按点动与长按速度
-        Box {
-            OutlinedButton(
-                onClick = { stepMenu = true },
-                modifier = Modifier.fillMaxWidth().height(40.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text("步长 %.2f mm".format(state.process.stepMm), fontSize = 13.sp)
-            }
-            DropdownMenu(expanded = stepMenu, onDismissRequest = { stepMenu = false }) {
-                AppConfig.STEP_OPTIONS_MM.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text("$option mm") },
-                        onClick = {
-                            viewModel.setStepMm(option)
-                            stepMenu = false
-                        },
-                    )
+        // 电机调试卡（与网页版一致：白底卡片内放步长 + 上升/下降）
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("步长", fontSize = 12.sp, color = TextSecondary)
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { stepMenu = true },
+                            modifier = Modifier.fillMaxWidth().height(36.dp),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text("%.2f mm".format(state.process.stepMm), fontSize = 13.sp)
+                        }
+                        DropdownMenu(expanded = stepMenu, onDismissRequest = { stepMenu = false }) {
+                            AppConfig.STEP_OPTIONS_MM.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text("$option mm") },
+                                    onClick = {
+                                        viewModel.setStepMm(option)
+                                        stepMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HoldJogButton("▲ 上升", 1, viewModel, Modifier.weight(1f))
+                    HoldJogButton("下降 ▼", -1, viewModel, Modifier.weight(1f))
                 }
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HoldJogButton("▲ 上升", 1, viewModel, Modifier.weight(1f))
-            HoldJogButton("下降 ▼", -1, viewModel, Modifier.weight(1f))
         }
 
         BigValueCard("测力值", "%.3f".format(state.snapshot.weightKg ?: 0.0), "kg")
         BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω")
 
+        Spacer(Modifier.weight(1f))
+
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.height(112.dp),
         ) {
             Column(Modifier.padding(12.dp)) {
                 Text("运行状态", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
