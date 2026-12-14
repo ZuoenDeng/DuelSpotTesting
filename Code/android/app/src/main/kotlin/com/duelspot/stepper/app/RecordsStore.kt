@@ -65,6 +65,7 @@ class RecordsStore(private val context: Context) {
         travelMm = prefs.getFloat(KEY_TRAVEL, 0f).toDouble(),
         forceKg = prefs.getFloat(KEY_FORCE, 0f).toDouble(),
         holdSec = prefs.getFloat(KEY_HOLD, 0f).toDouble(),
+        stepMm = prefs.getFloat(KEY_STEP, 0.1f).toDouble(),
     )
 
     fun saveProcess(process: ProcessSettings) {
@@ -72,6 +73,7 @@ class RecordsStore(private val context: Context) {
             .putFloat(KEY_TRAVEL, process.travelMm.toFloat())
             .putFloat(KEY_FORCE, process.forceKg.toFloat())
             .putFloat(KEY_HOLD, process.holdSec.toFloat())
+            .putFloat(KEY_STEP, process.stepMm.toFloat())
             .apply()
     }
 
@@ -107,5 +109,6 @@ class RecordsStore(private val context: Context) {
         const val KEY_TRAVEL = "process.travel"
         const val KEY_FORCE = "process.force"
         const val KEY_HOLD = "process.hold"
+        const val KEY_STEP = "process.step"
     }
 }

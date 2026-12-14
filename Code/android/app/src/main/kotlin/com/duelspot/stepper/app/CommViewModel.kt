@@ -8,6 +8,7 @@ import com.duelspot.stepper.core.modbus.ModbusMaster
 import com.duelspot.stepper.core.modbus.SerialConfig
 import com.duelspot.stepper.core.modbus.SerialParity
 import com.duelspot.stepper.driver.cl257r.Cl257rDriver
+import com.duelspot.stepper.driver.cl257r.Cl257rRegisters
 import com.duelspot.stepper.driver.cl257r.CommErrors
 import com.duelspot.stepper.driver.cl257r.Cl257rCodec
 import com.duelspot.stepper.driver.resistance.ResistanceModuleDriver
@@ -468,13 +469,19 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     fun jogStep(direction: Int) {
         if (!motionReady()) return
+        val step = _state.value.process.stepMm.coerceIn(0.01, AppConfig.STEP_OPTIONS_MM.last())
         viewModelScope.launch {
             motionBusy = true
-            _state.update { it.copy(motionBusy = true, lastMotionNote = if (direction > 0) "上升 0.1 mm" else "下降 0.1 mm") }
+            _state.update {
+                it.copy(
+                    motionBusy = true,
+                    lastMotionNote = (if (direction > 0) "上升 " else "下降 ") + "%.2f mm".format(step),
+                )
+            }
             try {
                 requireStepper().startRelativeMove(
-                    AppConfig.mmToCounts(AppConfig.TRAVEL_STEP_MM * direction),
-                    AppConfig.TRAVEL_SPEED_RPM,
+                    AppConfig.mmToCounts(step * direction),
+                    speedRpmForStep(step),
                     AppConfig.ACCEL_MS,
                     AppConfig.DECEL_MS,
                 )
@@ -489,29 +496,47 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 长按连续运动：下发一段较长的相对定位，松开时 jogStop 停止 */
+    /** 长按：一次下发到最大行程（速度 = 步长 mm/s），松开立即停止 */
     fun jogStart(direction: Int) {
         if (!motionReady()) return
+        val step = _state.value.process.stepMm.coerceIn(0.01, 5.0)
         viewModelScope.launch {
             motionBusy = true
             jogActive = true
             _state.update {
                 it.copy(
                     motionBusy = true,
-                    lastMotionNote = if (direction > 0) "连续上升中…（松开停止）" else "连续下降中…（松开停止）",
+                    lastMotionNote = if (direction > 0) "上升中…（松开立即停止）" else "下降中…（松开立即停止）",
                 )
             }
             try {
-                requireStepper().startRelativeMove(
-                    AppConfig.mmToCounts(AppConfig.JOG_HOLD_TRAVEL_MM * direction),
-                    AppConfig.TRAVEL_SPEED_RPM,
-                    AppConfig.ACCEL_MS,
-                    AppConfig.DECEL_MS,
-                )
-                jogTimer?.cancel()
-                jogTimer = viewModelScope.launch {
-                    delay(AppConfig.JOG_MAX_HOLD_MS)
-                    jogStop()
+                val rpmExact = step * 60.0 / AppConfig.LEAD_MM
+                if (rpmExact < 1.0) {
+                    // 目标速度低于 1 rpm：改为每秒走一个步长
+                    while (jogActive) {
+                        val cycleStart = System.currentTimeMillis()
+                        requireStepper().startRelativeMove(
+                            AppConfig.mmToCounts(step * direction),
+                            1,
+                            AppConfig.ACCEL_MS,
+                            AppConfig.DECEL_MS,
+                        )
+                        requireStepper().waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                        val elapsed = System.currentTimeMillis() - cycleStart
+                        if (elapsed < 1000) delay(1000 - elapsed)
+                    }
+                } else {
+                    requireStepper().startRelativeMove(
+                        AppConfig.mmToCounts(AppConfig.JOG_TRAVEL_MM * direction),
+                        rpmExact.toInt().coerceAtLeast(1),
+                        AppConfig.ACCEL_MS,
+                        AppConfig.DECEL_MS,
+                    )
+                    jogTimer?.cancel()
+                    jogTimer = viewModelScope.launch {
+                        delay(AppConfig.JOG_MAX_HOLD_MS)
+                        jogStop()
+                    }
                 }
             } catch (e: Exception) {
                 jogActive = false
@@ -536,6 +561,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun speedRpmForStep(step: Double): Int =
+        (step * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+
     fun zeroAxis() {
         if (!motionReady()) return
         viewModelScope.launch {
@@ -556,6 +584,18 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 motionBusy = false
                 _state.update { it.copy(motionBusy = false, lastMotionNote = "") }
             }
+        }
+    }
+
+    /** 急停：控制字 Bit6，立即执行（不做二次确认） */
+    fun emergencyStop() {
+        jogTimer?.cancel()
+        jogActive = false
+        viewModelScope.launch {
+            runCatching { requireStepper().emergencyStop() }
+            motionBusy = false
+            _state.update { it.copy(motionBusy = false, lastMotionNote = "已急停") }
+            appendLog("INFO", "", "已发送急停指令（控制字 Bit6）")
         }
     }
 
@@ -587,7 +627,17 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     fun adjustTravel(delta: Double) {
         val next = (_state.value.process.travelMm + delta).coerceIn(0.0, AppConfig.MAX_TRAVEL_MM)
-        adjustTravelTo((next * 100).toInt() / 100.0)
+        adjustTravelTo(Math.round(next * 100.0) / 100.0)
+    }
+
+    /** 归零：只清零行程设定值，不驱动电机 */
+    fun clearTravel() = adjustTravelTo(0.0)
+
+    /** 点动步长（0.01 ~ 5 mm） */
+    fun setStepMm(value: Double) {
+        val step = value.coerceIn(AppConfig.STEP_OPTIONS_MM.first(), AppConfig.STEP_OPTIONS_MM.last())
+        _state.update { it.copy(process = it.process.copy(stepMm = step)) }
+        recordsStore.saveProcess(_state.value.process)
     }
 
     private fun adjustTravelTo(value: Double) {
@@ -624,7 +674,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         }
         val process = s.process
         if (process.travelMm <= 0.0) {
-            _state.update { it.copy(error = "请先用「进量」设置行程") }
+            _state.update { it.copy(error = "请先设置行程") }
             return
         }
         if (process.forceKg <= 0.0) {
@@ -642,24 +692,84 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     motionBusy = true,
                     error = null,
-                    test = TestRun(TestPhase.MOVING, "压接中…（目标 %.2f mm）".format(process.travelMm)),
+                    test = TestRun(
+                        TestPhase.MOVING,
+                        "压接中…（%.2f mm / %.1f s / 受力 %.2f kg）".format(
+                            process.travelMm,
+                            AppConfig.PRESS_PROFILE_MS / 1000.0,
+                            process.forceKg,
+                        ),
+                    ),
                 )
             }
             appendLog(
                 "INFO", "",
                 "开始测试：行程 %.2f mm，受力 %.3f kg，保持 %.1f 秒".format(process.travelMm, process.forceKg, process.holdSec),
             )
+            var pressure = 0.0
+            var resistance: Double? = null
             try {
+                val profileSec = AppConfig.PRESS_PROFILE_MS / 1000.0
+                val rampMs = (AppConfig.PRESS_PROFILE_MS / 2).toInt()
+                val startCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
+                val peakMmPerSec = 2 * process.travelMm / profileSec
+                val speedRpm = (peakMmPerSec * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+
+                // 向下压接 = 负方向；速度曲线慢→快→慢（加速/减速各占一半）
                 withStepper {
-                    startRelativeMove(
-                        AppConfig.mmToCounts(process.travelMm),
-                        AppConfig.TRAVEL_SPEED_RPM,
-                        AppConfig.ACCEL_MS,
-                        AppConfig.DECEL_MS,
-                    )
-                    waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                    setPositioningParams(speedRpm, rampMs, rampMs)
+                    startRelativeMove(AppConfig.mmToCounts(-process.travelMm))
                 }
-                pollOnce()
+
+                var sawRunning = false
+                var forceReached = false
+                val deadline = System.currentTimeMillis() + AppConfig.PRESS_PROFILE_MS + 1500
+                while (System.currentTimeMillis() < deadline) {
+                    pollOnce()
+                    val monitor = _state.value.monitor
+                    val word = monitor?.statusWord
+                    if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
+                    if (word != null && (word shr 2) and 1 == 1) sawRunning = true
+                    else if (sawRunning) break
+                    val force = _state.value.snapshot.weightKg ?: 0.0
+                    if (force >= process.forceKg) {
+                        forceReached = true
+                        runCatching {
+                            withStepper {
+                                setPositioningParams(null, null, AppConfig.FAST_STOP_DECEL_MS)
+                                stopMotion()
+                            }
+                        }
+                        break
+                    }
+                    delay(AppConfig.FORCE_POLL_MS)
+                }
+                if (forceReached) {
+                    var waited = 0
+                    while (waited < 2000) {
+                        pollOnce()
+                        val runWord = _state.value.monitor?.statusWord
+                        if (runWord == null || ((runWord shr 2) and 1) == 0) break
+                        delay(80)
+                        waited += 80
+                    }
+                }
+                val stopCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
+                val movedCounts = kotlin.math.abs(stopCounts - startCounts)
+                val movedMm = AppConfig.countsToMm(movedCounts)
+                appendLog(
+                    "INFO", "",
+                    "压接到位：命令 %.2f mm，实际 %.2f mm%s".format(
+                        process.travelMm, movedMm, if (forceReached) "（受力达标停止）" else "（走满行程）",
+                    ),
+                )
+
+                // 复位参数在保压前写好，保压结束只发目标+控制字
+                if (movedCounts > 0) {
+                    val returnPeak = 2 * movedMm / profileSec
+                    val returnRpm = (returnPeak * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+                    withStepper { setPositioningParams(returnRpm, rampMs, rampMs) }
+                }
 
                 // 保压
                 val total = process.holdSec.coerceAtLeast(0.1)
@@ -679,26 +789,23 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 pollOnce()
 
                 // 判定
-                val pressure = _state.value.snapshot.weightKg ?: 0.0
-                val resistance = _state.value.snapshot.resistanceOhm
-                val forceOk = kotlin.math.abs(pressure - process.forceKg) <= AppConfig.FORCE_TOLERANCE_KG
+                pressure = _state.value.snapshot.weightKg ?: 0.0
+                resistance = _state.value.snapshot.resistanceOhm
+                val forceOk = pressure >= process.forceKg - AppConfig.FORCE_TOLERANCE_KG
                 val resistanceOk = resistance != null &&
                     resistance >= AppConfig.RESISTANCE_MIN_OHM &&
                     resistance <= AppConfig.RESISTANCE_MAX_OHM
                 val pass = forceOk && resistanceOk
 
-                // 复位
-                _state.update { it.copy(test = it.test.copy(phase = TestPhase.RETURNING, message = "复位中…")) }
-                withStepper {
-                    startAbsoluteMove(
-                        0,
-                        AppConfig.TRAVEL_SPEED_RPM,
-                        AppConfig.ACCEL_MS,
-                        AppConfig.DECEL_MS,
-                    )
-                    waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                // 复位：按实际走过的距离相对退回起点
+                if (movedCounts > 0) {
+                    _state.update { it.copy(test = it.test.copy(phase = TestPhase.RETURNING, message = "复位中…")) }
+                    withStepper {
+                        startRelativeMove(movedCounts)
+                        waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                    }
+                    pollOnce()
                 }
-                pollOnce()
 
                 // 记录
                 val record = TestRecord(
@@ -730,12 +837,6 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val message = CommErrors.describe(e)
                 _state.update { it.copy(test = TestRun(TestPhase.ERROR, "测试中断：$message")) }
                 appendLog("ERR", "", "测试中断：$message")
-                runCatching {
-                    withStepper {
-                        startAbsoluteMove(0, AppConfig.TRAVEL_SPEED_RPM)
-                        waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
-                    }
-                }
             } finally {
                 motionBusy = false
                 _state.update { it.copy(motionBusy = false) }
@@ -795,6 +896,34 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(log = emptyList()) }
     }
 
+    /** 检查并安装 VPS 上的新版本 */
+    fun checkUpdate() {
+        viewModelScope.launch {
+            _state.update { it.copy(error = "正在检查更新…") }
+            try {
+                val pkg = getApplication<android.app.Application>().packageManager
+                    .getPackageInfo(getApplication<android.app.Application>().packageName, 0)
+                val currentCode = if (android.os.Build.VERSION.SDK_INT >= 28) pkg.longVersionCode.toInt() else @Suppress("DEPRECATION") pkg.versionCode
+                val currentName = pkg.versionName ?: ""
+                val info = UpdateManager.check(currentCode)
+                if (info == null) {
+                    _state.update { it.copy(error = "已是最新版本 $currentName") }
+                    return@launch
+                }
+                _state.update { it.copy(error = "发现新版本 ${info.versionName}，开始下载…") }
+                val apk = UpdateManager.download(getApplication(), info) { percent ->
+                    _state.update { it.copy(error = "正在下载更新 $percent%") }
+                }
+                UpdateManager.install(getApplication(), apk)
+                _state.update { it.copy(error = "下载完成，请按系统提示安装") }
+                appendLog("INFO", "", "已下载更新 ${info.versionName}，等待安装")
+            } catch (e: Exception) {
+                val message = CommErrors.describe(e)
+                _state.update { it.copy(error = "检查更新失败：$message") }
+                appendLog("ERR", "", "检查更新失败：$message")
+            }
+        }
+    }
     fun clearError() {
         _state.update { it.copy(error = null) }
     }

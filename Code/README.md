@@ -225,3 +225,11 @@ python watch_resistance.py --port COM4 --slave 2        # 电阻模块实时监�
 - 安卓端：工业平板/一体机自带 RS485 口（`/dev/ttyS*`），需要该节点可读写
   （`adb shell ls -l /dev/ttyS*` 看到 `crw-rw-rw-` 或设备已 root）。
 - PC 端：Windows + Chrome/Edge（Web Serial 只在 `http://localhost` 或 https 下可用）。
+
+## Android 在线升级（VPS 分发）
+
+- 分发地址：`http://16.179.188.205:7001/version.json`（VPS `~/duelspot/update`，python3 http.server 7001）
+- 升级流程：APK 内「检查更新」→ 拉取 version.json → 比对 versionCode → 下载 APK（校验 sha256）→ 调起系统安装器（需允许安装未知来源）
+- 发布新版本：`Code/tools/update-server/deploy.ps1 -Apk <apk> -VersionCode <n> -VersionName <x.y.z> -Notes "说明"`
+- 注意：VPS 安全组只放通 7001；该端口当前由升级文件服务占用，若需远程调试中继，请把 relay.py 换到其他已放通端口或临时停掉升级服务。
+

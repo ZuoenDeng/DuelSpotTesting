@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 /**
  * 出厂固定参数与工艺假设值（对应 Web 版 config 目录）。
@@ -33,8 +33,26 @@ object AppConfig {
     const val ACCEL_MS = 100
     const val DECEL_MS = 100
 
-    const val JOG_HOLD_TRAVEL_MM = 10.0
-    const val JOG_MAX_HOLD_MS = 5_000L
+    /** 点动步长可选范围（mm），与 Web 版一致：0.01 ~ 5 */
+    val STEP_OPTIONS_MM = listOf(0.01, 0.02, 0.05, 0.1, 0.5, 1.0, 5.0)
+
+    /** 行程加减固定步长（mm），与点动步长解耦 */
+    const val TRAVEL_ADJUST_MM = 0.01
+
+    /** 长按连续运动：单次下发到最大行程，松开停止 */
+    const val JOG_TRAVEL_MM = 30.0
+
+    const val JOG_MAX_HOLD_MS = 15_000L
+
+    /** 压接/返回单程固定时长（ms）：不论行程多少都按此时长走完（慢→快→慢） */
+    const val PRESS_PROFILE_MS = 2_000L
+
+    /** 压接过程中测力轮询间隔（ms） */
+    const val FORCE_POLL_MS = 120L
+
+    /** 受力达标后快速停止的减速时间（ms） */
+    const val FAST_STOP_DECEL_MS = 100
+
     const val MOVE_TIMEOUT_MS = 15_000L
     const val HOMING_TIMEOUT_MS = 20_000L
     const val POLL_INTERVAL_MS = 500L
@@ -97,6 +115,7 @@ data class ProcessSettings(
     val travelMm: Double = 0.0,
     val forceKg: Double = 0.0,
     val holdSec: Double = 0.0,
+    val stepMm: Double = 0.1,
 )
 
 data class TestRecord(

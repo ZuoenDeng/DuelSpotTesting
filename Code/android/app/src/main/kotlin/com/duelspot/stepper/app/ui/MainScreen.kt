@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app.ui
+package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +28,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -92,7 +94,7 @@ fun MainScreen(viewModel: CommViewModel) {
                         .graphicsLayer(scaleX = scale, scaleY = scale),
                 ) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        TopBar(state) { showDrawer = true }
+                        TopBar(state, onOpenComm = { showDrawer = true }, onCheckUpdate = { viewModel.checkUpdate() })
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             LeftColumn(state, viewModel) { showRecords = true }
@@ -156,7 +158,7 @@ fun MainScreen(viewModel: CommViewModel) {
 /* ------------------------------ 顶部 ------------------------------ */
 
 @Composable
-private fun TopBar(state: UiState, onOpenComm: () -> Unit) {
+private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
@@ -192,6 +194,10 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit) {
                 }
             }
             Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(10.dp))
+            TextButton(onClick = onCheckUpdate) {
+                Text("检查更新", fontSize = 12.sp, color = BrandBlue)
+            }
             Text("流水号 ${"%03d".format((state.records.maxOfOrNull { it.seq } ?: 0) + 1)}", fontSize = 12.sp, color = TextSecondary)
             Spacer(Modifier.width(16.dp))
             Text("系统时间 ${currentClock()}", fontSize = 12.sp, color = TextSecondary)
@@ -209,31 +215,39 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
             shape = RoundedCornerShape(10.dp),
         ) {
             Column(Modifier.padding(12.dp)) {
-                SectionTitle("行程设置", "步进 ${AppConfig.TRAVEL_STEP_MM} mm / 次")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("行程设置", "加减 0.01 mm / 次")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { viewModel.zeroAxis() },
+                        onClick = { viewModel.clearTravel() },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
                     ) { Text("归零") }
+                    Button(
+                        onClick = { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                    ) { Text("减") }
                     ValueBox(
                         text = "%.2f".format(state.process.travelMm),
                         unit = "mm",
                         modifier = Modifier.weight(1f),
                     )
                     Button(
-                        onClick = { viewModel.adjustTravel(AppConfig.TRAVEL_STEP_MM) },
+                        onClick = { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
                         shape = RoundedCornerShape(10.dp),
-                    ) { Text("进量") }
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                    ) { Text("加") }
                 }
             }
         }
 
         StepCard(
             title = "受力设置",
-            subtitle = "上 / 下箭头调整受力值",
-            value = "%.3f".format(state.process.forceKg),
+            subtitle = "按「加 / 减」调整受力值",
+            value = "%.2f".format(state.process.forceKg),
             unit = "kg",
             onUp = { viewModel.adjustForce(AppConfig.FORCE_STEP_KG) },
             onDown = { viewModel.adjustForce(-AppConfig.FORCE_STEP_KG) },
@@ -297,8 +311,8 @@ private fun StepCard(
     unit: String,
     onUp: () -> Unit,
     onDown: () -> Unit,
-    upLabel: String = "▲",
-    downLabel: String = "▼",
+    upLabel: String = "加",
+    downLabel: String = "减",
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -329,15 +343,38 @@ private fun SquareButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Modifier = Modifier) {
+    var stepMenu by remember { mutableStateOf(false) }
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 点动步长（0.01 ~ 5 mm），只影响短按点动与长按速度
+        Box {
+            OutlinedButton(
+                onClick = { stepMenu = true },
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("步长 %.2f mm".format(state.process.stepMm), fontSize = 13.sp)
+            }
+            DropdownMenu(expanded = stepMenu, onDismissRequest = { stepMenu = false }) {
+                AppConfig.STEP_OPTIONS_MM.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text("$option mm") },
+                        onClick = {
+                            viewModel.setStepMm(option)
+                            stepMenu = false
+                        },
+                    )
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HoldJogButton("▲ 上升", 1, viewModel, Modifier.weight(1f))
             Button(
-                onClick = { viewModel.stopAll() },
+                onClick = { viewModel.emergencyStop() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFCEBEB), contentColor = ErrorRed),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).height(52.dp),
-            ) { Text("停止", fontSize = 15.sp) }
+            ) { Text("急停", fontSize = 15.sp) }
             HoldJogButton("下降 ▼", -1, viewModel, Modifier.weight(1f))
         }
 
