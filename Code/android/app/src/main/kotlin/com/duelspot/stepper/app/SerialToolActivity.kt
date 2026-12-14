@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -51,10 +51,12 @@ import com.duelspot.stepper.app.ui.TextMuted
 import com.duelspot.stepper.app.ui.TextPrimary
 import com.duelspot.stepper.transport.serial.SerialDiagnostics
 import com.duelspot.stepper.transport.serial.SerialToolPort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 串口收发测试工具：选串口/波特率打开，显示接收（HEX+文本），支持单次与定时发送。
@@ -96,6 +98,7 @@ private fun SerialToolScreen() {
     var txIsHex by remember { mutableStateOf(true) }
     var intervalMs by remember { mutableStateOf("500") }
     var timerOn by remember { mutableStateOf(false) }
+    var sentCount by remember { mutableStateOf(0) }
     var readJob by remember { mutableStateOf<Job?>(null) }
     var timerJob by remember { mutableStateOf<Job?>(null) }
 
@@ -143,6 +146,7 @@ private fun SerialToolScreen() {
             Spacer(Modifier.width(12.dp))
             Text(status, fontSize = 12.sp, color = TextMuted)
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { (context as? android.app.Activity)?.let { ScreenshotManager.captureAndUpload(it) } }) { Text("截图") }
             TextButton(onClick = { (context as? android.app.Activity)?.finish() }) { Text("返回") }
         }
         Spacer(Modifier.height(8.dp))
@@ -225,13 +229,33 @@ private fun SerialToolScreen() {
                         onClick = {
                             if (timerOn) {
                                 timerJob?.cancel(); timerOn = false
+                                status = "已停止定时发送（共 ${sentCount} 次）"
                             } else {
-                                val period = intervalMs.toLongOrNull()?.coerceAtLeast(50) ?: 500
-                                timerOn = true
-                                timerJob = scope.launch {
-                                    while (isActive) {
-                                        sendOnce()
-                                        delay(period)
+                                if (!port.isOpen) {
+                                    status = "请先打开串口"
+                                } else {
+                                    val period = intervalMs.toLongOrNull()?.coerceAtLeast(50) ?: 500
+                                    timerOn = true
+                                    sentCount = 0
+                                    timerJob = scope.launch {
+                                        while (isActive && port.isOpen) {
+                                            val bytes = parseTx()
+                                            if (bytes == null || bytes.isEmpty()) {
+                                                status = "发送内容不合法（HEX 需偶数位），已停止定时"
+                                                timerOn = false
+                                                break
+                                            }
+                                            val written = withContext(Dispatchers.IO) { port.write(bytes) }
+                                            if (written < 0) {
+                                                status = "发送失败，已停止定时"
+                                                timerOn = false
+                                                break
+                                            }
+                                            sentCount += 1
+                                            status = "定时发送中：第 ${sentCount} 次，间隔 ${period} ms"
+                                            delay(period)
+                                        }
+                                        timerOn = false
                                     }
                                 }
                             }
