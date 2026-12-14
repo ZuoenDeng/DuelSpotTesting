@@ -590,6 +590,18 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     /** 归零：只清零行程设定值，不驱动电机 */
     fun clearTravel() = adjustTravelTo(0.0)
 
+    /** 受力归零 */
+    fun clearForce() {
+        _state.update { it.copy(process = it.process.copy(forceKg = 0.0)) }
+        recordsStore.saveProcess(_state.value.process)
+    }
+
+    /** 保持时间归零 */
+    fun clearHold() {
+        _state.update { it.copy(process = it.process.copy(holdSec = 0.0)) }
+        recordsStore.saveProcess(_state.value.process)
+    }
+
     /** 点动步长（0.01 ~ 5 mm） */
     fun setStepMm(value: Double) {
         val step = value.coerceIn(AppConfig.STEP_OPTIONS_MM.first(), AppConfig.STEP_OPTIONS_MM.last())

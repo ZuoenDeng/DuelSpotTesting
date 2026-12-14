@@ -224,29 +224,14 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
             Column(Modifier.padding(12.dp)) {
                 SectionTitle("行程设置", "加减 0.01 mm / 次")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { viewModel.clearTravel() },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                    ) { Text("归零") }
-                    Button(
-                        onClick = { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                    ) { Text("减") }
+                    SmallButton("归零") { viewModel.clearTravel() }
+                    SmallButton("减") { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) }
                     ValueBox(
                         text = "%.2f".format(state.process.travelMm),
                         unit = "mm",
                         modifier = Modifier.weight(1f),
                     )
-                    Button(
-                        onClick = { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                    ) { Text("加") }
+                    SmallButton("加") { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) }
                 }
             }
         }
@@ -256,6 +241,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
             subtitle = "按「加 / 减」调整受力值",
             value = "%.2f".format(state.process.forceKg),
             unit = "kg",
+            onZero = { viewModel.clearForce() },
             onUp = { viewModel.adjustForce(AppConfig.FORCE_STEP_KG) },
             onDown = { viewModel.adjustForce(-AppConfig.FORCE_STEP_KG) },
         )
@@ -265,10 +251,9 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
             subtitle = "步进 ${AppConfig.HOLD_STEP_SEC} 秒 / 次",
             value = "%.1f".format(state.process.holdSec),
             unit = "秒",
+            onZero = { viewModel.clearHold() },
             onUp = { viewModel.adjustHold(AppConfig.HOLD_STEP_SEC) },
             onDown = { viewModel.adjustHold(-AppConfig.HOLD_STEP_SEC) },
-            upLabel = "加",
-            downLabel = "减",
         )
 
         Card(
@@ -316,10 +301,9 @@ private fun StepCard(
     subtitle: String,
     value: String,
     unit: String,
+    onZero: () -> Unit,
     onUp: () -> Unit,
     onDown: () -> Unit,
-    upLabel: String = "加",
-    downLabel: String = "减",
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -327,12 +311,26 @@ private fun StepCard(
     ) {
         Column(Modifier.padding(12.dp)) {
             SectionTitle(title, subtitle)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SquareButton(upLabel, onUp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallButton("归零", onZero)
+                SmallButton("减", onDown)
                 ValueBox(text = value, unit = unit, modifier = Modifier.weight(1f))
-                SquareButton(downLabel, onDown)
+                SmallButton("加", onUp)
             }
         }
+    }
+}
+
+/** 小号方形按钮：宽度固定，避免把数值框挤窄 */
+@Composable
+private fun SmallButton(label: String, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.width(50.dp).height(44.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+    ) {
+        Text(label, fontSize = 13.sp, color = BrandBlue, maxLines = 1, softWrap = false)
     }
 }
 
@@ -376,12 +374,6 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HoldJogButton("▲ 上升", 1, viewModel, Modifier.weight(1f))
-            Button(
-                onClick = { viewModel.emergencyStop() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFCEBEB), contentColor = ErrorRed),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).height(52.dp),
-            ) { Text("急停", fontSize = 15.sp) }
             HoldJogButton("下降 ▼", -1, viewModel, Modifier.weight(1f))
         }
 
@@ -405,6 +397,12 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
                         color = TextMuted,
                         modifier = Modifier.weight(1f),
                     )
+                    OutlinedButton(
+                        onClick = { viewModel.emergencyStop() },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                    ) { Text("急停", fontSize = 12.sp, color = ErrorRed, fontWeight = FontWeight.Bold) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -631,9 +629,9 @@ private fun ValueBox(text: String, unit: String, modifier: Modifier = Modifier) 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        Text(text, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TextPrimary, fontFamily = FontFamily.Monospace)
+        Text(text, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(6.dp))
-        Text(unit, fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(bottom = 4.dp))
+        Text(unit, fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(bottom = 3.dp), maxLines = 1, softWrap = false)
     }
 }
 
