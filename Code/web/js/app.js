@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-13 19:40 · 加减长按';
+const APP_BUILD = '2026-12-14 08:55 · 行程步长 0.01';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -181,7 +181,7 @@ class AppController {
       adjustTravel: (delta) => this.adjustTravel(delta),
       setStepMm: (value) => this.setStepMm(value),
       setTravel: (value) => this.setTravelValue(value),
-      stepTravel: (sign) => this.adjustTravel(sign * this.#stepMm()),
+      stepTravel: (sign) => this.adjustTravel(sign * 0.01),
       adjustForce: (delta) => this.adjustForce(delta),
       zeroForce: () => this.setForceValue(0),
       setForce: (value) => this.setForceValue(value),
@@ -625,7 +625,7 @@ class AppController {
   adjustTravel(delta) {
     const process = this.#store.get().process;
     const travelMm = Math.max(0, Math.min(PROCESS_DEFAULTS.maxTravelMm,
-      Math.round((process.travelMm + (delta ?? this.#stepMm())) * 1000) / 1000));
+      Math.round((process.travelMm + (delta ?? 0.01)) * 1000) / 1000));
     this.#store.patch({ process: { ...process, travelMm } });
     this.#persist();
   }

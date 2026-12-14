@@ -185,7 +185,7 @@ check('松开后停止连续运动', afterRelease.busy === false, JSON.stringify
 await page.click('#btnTravel');
 await sleep(250);
 const afterAdd = await page.evaluate(() => document.getElementById('travelInput').value);
-check('进量按步长增加设定值', Number(afterAdd) === 5, afterAdd);
+check('加按钮按固定 0.01 mm 增加', Math.abs(Number(afterAdd) - 0.01) < 0.0005, afterAdd);
 
 await page.click('#btnTravelBack');
 await sleep(250);
@@ -234,7 +234,12 @@ await page.click('#btnZero');
 await sleep(1500);
 
 // 设置工艺参数：行程 0.5 mm、受力 0.05 kg、保持 0.1 s
-for (let i = 0; i < 5; i += 1) await page.click('#btnTravel');
+await page.evaluate(() => {
+  const input = document.getElementById('travelInput');
+  input.value = '0.5';
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await sleep(150);
 for (let i = 0; i < 5; i += 1) await page.click('#btnForceUp');
 await page.click('#btnHoldAdd');
 await sleep(200);

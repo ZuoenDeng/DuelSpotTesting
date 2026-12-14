@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 主界面视图：严格对应 1024×600 平板原型的三栏布局。
  *
  * 界面只调用 actions，不直接操作协议层：
@@ -128,7 +128,7 @@ export class MainView {
   render(state) {
     this.#state = { ...this.#state, ...state };
     const process = state.process ?? this.#state.process;
-    setText($('#travelTag'), `步进 ${process.stepMm ?? 0.1} mm / 次`);
+    setText($('#travelTag'), '加减 0.01 mm / 次');
     const travelInput = $('#travelInput');
     if (travelInput && document.activeElement !== travelInput) {
       travelInput.value = Number(process.travelMm).toFixed(2);
