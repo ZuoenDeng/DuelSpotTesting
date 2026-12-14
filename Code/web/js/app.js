@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-14 09:35 · 压接方向修正';
+const APP_BUILD = '2026-12-14 09:45 · 保压计时';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -1025,19 +1025,21 @@ class AppController {
   }
 
   #hold(seconds) {
+    const totalMs = Math.max(100, Math.round(seconds * 1000));
     return new Promise((resolve) => {
-      const total = Math.max(0.1, seconds);
       const startedAt = Date.now();
+      this.#appendLog('info', null, `保压开始：设定 ${seconds.toFixed(1)} s`);
       if (this.#testTimer) clearInterval(this.#testTimer);
       this.#testTimer = setInterval(() => {
-        const remain = Math.max(0, total - (Date.now() - startedAt) / 1000);
-        this.#setTest({ phase: 'holding', message: `保压中…剩余 ${remain.toFixed(1)} 秒` });
-        if (remain <= 0) {
+        const remainMs = Math.max(0, totalMs - (Date.now() - startedAt));
+        this.#setTest({ phase: 'holding', message: `保压中…剩余 ${(remainMs / 1000).toFixed(1)} 秒` });
+        if (remainMs <= 0) {
           clearInterval(this.#testTimer);
           this.#testTimer = null;
+          this.#appendLog('info', null, `保压结束：实际 ${((Date.now() - startedAt) / 1000).toFixed(2)} s`);
           resolve();
         }
-      }, 100);
+      }, 50);
     });
   }
 
@@ -1151,10 +1153,13 @@ class AppController {
       this.#setTest({ phase: 'holding', message: `保压中…剩余 ${holdSec.toFixed(1)} 秒` });
       await this.#hold(holdSec);
 
-      // 3) 采样与判定
-      await this.#refreshAll(true);
-      const pressure = this.#store.get().extras?.weight?.kg ?? 0;
-      const resistance = this.#store.get().extras?.resistance?.channels?.[0]?.ohms ?? null;
+      // 3) 采样与判定（只读测力与电阻，避免整轮轮询拖慢节奏）
+      const weightSample = await this.#weight?.readWeight({ timeoutMs: 400, retries: 1 }).catch(() => null);
+      const resistanceSample = await this.#resistance?.readChannels({ timeoutMs: 400, retries: 1 }).catch(() => null);
+      const pressure = weightSample?.kg ?? this.#store.get().extras?.weight?.kg ?? 0;
+      const resistance = resistanceSample?.channels?.[0]?.ohms
+        ?? this.#store.get().extras?.resistance?.channels?.[0]?.ohms
+        ?? null;
       const forceOk = pressure >= forceKg - PROCESS_DEFAULTS.forceToleranceKg;
       const resistanceOk = resistance != null
         && resistance >= PROCESS_DEFAULTS.resistanceMinOhm
@@ -1167,6 +1172,7 @@ class AppController {
         const returnMm = movedMm;
         const returnPeak = (2 * returnMm) / profileSec;
         const returnRpm = Math.max(1, Math.round((returnPeak * 60) / lead));
+        this.#appendLog('info', null, '开始复位');
         this.#setTest({ phase: 'returning', message: '复位中…' });
         await this.#stepper.setPositioningParams(
           { speed: returnRpm, accel: rampMs, decel: rampMs },
