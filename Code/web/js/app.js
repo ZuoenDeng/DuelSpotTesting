@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-14 08:55 · 行程步长 0.01';
+const APP_BUILD = '2026-12-14 09:15 · 力控压接';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -1041,6 +1041,41 @@ class AppController {
     });
   }
 
+  /**
+   * 压接过程中轮询测力：
+   * - 达到设定受力 → 快速停止（缩短减速时间后发 Bit5），返回 true
+   * - 驱动器走完行程 → 返回 false
+   */
+  async #waitForceOrTravel(targetKg, rampMs) {
+    const startedAt = Date.now();
+    const timeout = PROCESS_DEFAULTS.pressProfileMs + Math.max(800, rampMs);
+    while (Date.now() - startedAt < timeout) {
+      if (this.#collisionStop) return true;
+      const status = await this.#stepper.readStatus({ timeoutMs: 300, retries: 0 }).catch(() => null);
+      if (status?.fault) throw new Error('驱动器报故障，请检查错误码 P0B-08');
+      if (status && !status.running) return false;
+      const weight = await this.#weight?.readWeight({ timeoutMs: 300, retries: 0 }).catch(() => null);
+      if (weight && weight.kg >= targetKg) {
+        await this.#stepper
+          .setPositioningParams({ decel: PROCESS_DEFAULTS.fastStopDecelMs }, { timeoutMs: 300, retries: 1 })
+          .catch(() => {});
+        await this.#stepper.stop({ timeoutMs: 300, retries: 1 }).catch(() => {});
+        return true;
+      }
+      await sleep(PROCESS_DEFAULTS.forcePollMs);
+    }
+    return false;
+  }
+
+  /** 等驱动器停稳（最多 2 s） */
+  async #settleStop() {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const status = await this.#stepper.readStatus({ timeoutMs: 300, retries: 0 }).catch(() => null);
+      if (!status || !status.running) return;
+      await sleep(80);
+    }
+  }
   async startTest() {
     const state = this.#store.get();
     if (this.#motionBusy || state.testRun.phase === 'moving' || state.testRun.phase === 'holding' || state.testRun.phase === 'returning') return;
@@ -1077,16 +1112,41 @@ class AppController {
     this.#appendLog('info', null, `开始测试：行程 ${travelMm.toFixed(2)} mm，受力 ${forceKg.toFixed(3)} kg，保持 ${holdSec.toFixed(1)} 秒`);
 
     try {
-      // 1) 压接：相对移动到目标行程
-      await this.#stepper.startRelativeMove(mmToCounts(travelMm, this.#countsParams()), {
-        speed: PROCESS_DEFAULTS.travelSpeedRpm,
-        accel: PROCESS_DEFAULTS.accelMs,
-        decel: PROCESS_DEFAULTS.decelMs,
-      });
-      await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.moveTimeoutMs });
-      await this.#refreshAll(true);
+      const { leadMm } = this.#countsParams();
+      const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
+      const profileSec = PROCESS_DEFAULTS.pressProfileMs / 1000;
+      const rampMs = Math.max(50, Math.round(PROCESS_DEFAULTS.pressProfileMs / 2));
 
-      // 2) 保压并计时
+      // 1) 压接：从当前位置向下走「行程」，速度曲线慢→快→慢（三角形，加速/减速各占一半）
+      const startCounts = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
+      const peakMmPerSec = (2 * travelMm) / profileSec;
+      const speedRpm = Math.max(1, Math.round((peakMmPerSec * 60) / lead));
+      await this.#stepper.setPositioningParams(
+        { speed: speedRpm, accel: rampMs, decel: rampMs },
+        { timeoutMs: 600, retries: 1 },
+      );
+      this.#setTest({
+        phase: 'moving',
+        message: `压接中…（${travelMm.toFixed(2)} mm / ${profileSec.toFixed(1)} s / 受力 ${forceKg.toFixed(2)} kg）`,
+      });
+      await this.#stepper.startRelativeMove(mmToCounts(travelMm, this.#countsParams()), {
+        speed: speedRpm,
+        accel: rampMs,
+        decel: rampMs,
+        interrupt: true,
+      });
+
+      // 途中轮询测力：达到设定受力立即快速停止；走满行程则正常到位
+      const forceReached = await this.#waitForceOrTravel(forceKg, rampMs);
+      if (forceReached) await this.#settleStop();
+
+      const stopCounts = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
+      const movedCounts = Math.round(Math.abs(stopCounts - startCounts));
+      const movedMm = countsToMm(movedCounts, this.#countsParams());
+      this.#appendLog('info', null,
+        `压接到位：命令 ${travelMm.toFixed(2)} mm，实际 ${movedMm.toFixed(2)} mm${forceReached ? '（受力达标停止）' : '（走满行程）'}`);
+
+      // 2) 保压并计时（无论受力是否达标都要保持）
       this.#setTest({ phase: 'holding', message: `保压中…剩余 ${holdSec.toFixed(1)} 秒` });
       await this.#hold(holdSec);
 
@@ -1094,22 +1154,32 @@ class AppController {
       await this.#refreshAll(true);
       const pressure = this.#store.get().extras?.weight?.kg ?? 0;
       const resistance = this.#store.get().extras?.resistance?.channels?.[0]?.ohms ?? null;
-      const forceOk = Math.abs(pressure - forceKg) <= PROCESS_DEFAULTS.forceToleranceKg;
+      const forceOk = pressure >= forceKg - PROCESS_DEFAULTS.forceToleranceKg;
       const resistanceOk = resistance != null
         && resistance >= PROCESS_DEFAULTS.resistanceMinOhm
         && resistance <= PROCESS_DEFAULTS.resistanceMaxOhm;
       const pass = forceOk && resistanceOk;
       this.#setTest({ pressureKg: pressure, resistanceOhm: resistance, pass });
 
-      // 4) 自动复位：相对退回起点（开环无零位，不用绝对 0）
-      this.#setTest({ phase: 'returning', message: '复位中…' });
-      await this.#stepper.startRelativeMove(-mmToCounts(travelMm, this.#countsParams()), {
-        speed: PROCESS_DEFAULTS.travelSpeedRpm,
-        accel: PROCESS_DEFAULTS.accelMs,
-        decel: PROCESS_DEFAULTS.decelMs,
-      });
-      await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.moveTimeoutMs });
-      await this.#refreshAll(true);
+      // 4) 自动复位：按实际走过的距离相对退回起点，同样慢→快→慢（2 s）
+      if (movedCounts > 0) {
+        const returnMm = movedMm;
+        const returnPeak = (2 * returnMm) / profileSec;
+        const returnRpm = Math.max(1, Math.round((returnPeak * 60) / lead));
+        this.#setTest({ phase: 'returning', message: '复位中…' });
+        await this.#stepper.setPositioningParams(
+          { speed: returnRpm, accel: rampMs, decel: rampMs },
+          { timeoutMs: 600, retries: 1 },
+        );
+        await this.#stepper.startRelativeMove(-movedCounts, {
+          speed: returnRpm,
+          accel: rampMs,
+          decel: rampMs,
+          interrupt: true,
+        });
+        await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.pressProfileMs + 1500 });
+        await this.#refreshAll(true);
+      }
 
       // 5) 记录
       const record = {

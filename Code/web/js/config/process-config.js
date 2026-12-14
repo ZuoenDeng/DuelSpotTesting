@@ -28,6 +28,13 @@ export const PROCESS_DEFAULTS = Object.freeze({
   jogTravelMm: 30,
   /** 长按停止时的减速时间（ms），越小松手后余量越小 */
   jogDecelMs: 50,
+
+  /** 压接/返回单程固定时长（ms）：不论行程多少都按此时长走完，速度曲线慢→快→慢 */
+  pressProfileMs: 2000,
+  /** 压接过程中测力轮询间隔（ms） */
+  forcePollMs: 120,
+  /** 受力达标后快速停止的减速时间（ms） */
+  fastStopDecelMs: 100,
   jogSpeedRpm: 60,
   jogMaxHoldMs: 15000,
   /** 撞机/超载保护：运动过程中【正压力】超过该值立即急停（负值=未接触/回程，不触发） */
