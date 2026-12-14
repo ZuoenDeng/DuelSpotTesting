@@ -549,30 +549,39 @@ private fun RecordHeader() {
 
 @Composable
 private fun RecordRow(record: TestRecord) {
+    val color = if (record.pass) TextPrimary else ErrorRed
+    val parts = record.time.split(" ")
+    val dateText = (parts.getOrNull(0) ?: "").takeLast(5).replace("-", "/")
+    val clockText = parts.getOrNull(1) ?: record.time.takeLast(8)
     Row(
         Modifier
             .fillMaxWidth()
             .background(if (record.pass) Color.White else Color(0xFFFDF3F3))
-            .padding(vertical = 7.dp),
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(
-            "%03d".format(record.seq) to 0.9f,
-            record.time.takeLast(8) to 1.6f,
-            "%.2f".format(record.travelMm) to 0.9f,
-            "%.3f".format(record.forceKg) to 1f,
-            "%.1f".format(record.holdSec) to 0.9f,
-            "%.3f".format(record.pressureKg) to 1f,
-            "%.1f".format(record.resistanceOhm) to 0.9f,
-        ).forEach { (text, weight) ->
-            Text(
-                text,
-                fontSize = 11.sp,
-                color = if (record.pass) TextPrimary else ErrorRed,
-                modifier = Modifier.weight(weight),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+        RecordCell("%03d".format(record.seq), 0.9f, color)
+        Column(Modifier.weight(1.6f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(dateText, fontSize = 10.sp, color = color)
+            Text(clockText, fontSize = 11.sp, color = color)
         }
+        RecordCell("%.2f".format(record.travelMm), 0.9f, color)
+        RecordCell("%.3f".format(record.forceKg), 1f, color)
+        RecordCell("%.1f".format(record.holdSec), 0.9f, color)
+        RecordCell("%.3f".format(record.pressureKg), 1f, color)
+        RecordCell("%.1f".format(record.resistanceOhm), 0.9f, color)
     }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.RecordCell(text: String, weight: Float, color: Color) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        color = color,
+        modifier = Modifier.weight(weight),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }
 
 /* ------------------------------ 记录弹窗 ------------------------------ */
