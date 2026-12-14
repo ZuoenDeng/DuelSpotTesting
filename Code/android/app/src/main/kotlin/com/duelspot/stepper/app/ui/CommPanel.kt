@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app.ui
+package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -159,11 +159,7 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
                 enabled = state.connection == ConnStatus.CONNECTED || state.connection == ConnStatus.ERROR,
             ) { Text("断开") }
         }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { viewModel.probeAllPorts() }) { Text("逐个端口探测（找 485 口）") }
         val context = LocalContext.current
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.DiagActivity::class.java)) }) { Text("串口诊断（生成报告）") }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.SerialToolActivity::class.java)) }) { Text("串口收发测试（对测）") }
         Spacer(Modifier.height(6.dp))

@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -92,49 +92,6 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(serialConfig = it.serialConfig.copy(portPath = path)) }
     }
 
-    /** 逐个端口探测：对每个可读写节点发一帧“读站号 3 状态字”，找到真正接 485 的那个 */
-    fun probeAllPorts() {
-        if (_state.value.connection == ConnStatus.CONNECTED || _state.value.connection == ConnStatus.CONNECTING) return
-        val ports = _state.value.serialConfig.portOptions
-        if (ports.isEmpty()) {
-            _state.update { it.copy(error = "没有可读写的串口节点") }
-            return
-        }
-        viewModelScope.launch {
-            appendLog("INFO", "", "开始逐个端口探测：${ports.joinToString()}")
-            var found: String? = null
-            for (path in ports) {
-                val ok = runCatching {
-                    val t = TtySerialTransport(path)
-                    val m = ModbusMaster(t, timeoutMs = 200, retries = 0, interFrameGapMs = AppConfig.FRAME_GAP_MS)
-                    m.attach()
-                    try {
-                        t.open(
-                            SerialConfig(
-                                baudRate = AppConfig.BAUD_RATE,
-                                dataBits = AppConfig.DATA_BITS,
-                                parity = SerialParity.NONE,
-                                stopBits = 1,
-                                nodePath = path,
-                            ),
-                        )
-                        Cl257rDriver(m, slaveId = AppConfig.STEPPER_SLAVE).readStatus(timeoutMs = 200, retries = 0)
-                        true
-                    } finally {
-                        runCatching { t.close() }
-                    }
-                }.getOrDefault(false)
-                appendLog(if (ok) "INFO" else "ERR", "", "端口 $path：${if (ok) "有应答" else "无应答"}")
-                if (ok && found == null) found = path
-            }
-            if (found != null) {
-                selectPort(found)
-                _state.update { it.copy(error = "端口 $found 有应答，已自动选中，请点「连接」") }
-            } else {
-                _state.update { it.copy(error = "所有端口均无应答：检查 485 A/B 接线、设备供电与端口选择") }
-            }
-        }
-    }
     fun connect() {
         if (_state.value.connection == ConnStatus.CONNECTED || _state.value.connection == ConnStatus.CONNECTING) return
         viewModelScope.launch { doConnect() }

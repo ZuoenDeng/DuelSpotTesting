@@ -1,4 +1,4 @@
-# 一键发布新版本到 VPS（升级分发）
+﻿# 一键发布新版本到 VPS（升级分发）
 #
 # 用法：
 #   .\deploy.ps1 -Apk "C:\path\to\app-debug.apk" -VersionCode 21 -VersionName "0.5.1" [-Notes "改动说明"]
@@ -23,7 +23,7 @@ $hash = (Get-FileHash -Algorithm SHA256 $Apk).Hash.ToLower()
 $file = "DuelSpotStepper-v$VersionName.apk"
 $remote = "/home/zuoendeng/duelspot/update/$file"
 
-Write-Host "上传 $Apk ($([math]::Round((Get-Item $Apk).Length/1MB,2)) MB) -> $Vps:$remote"
+Write-Host "上传 $Apk ($([math]::Round((Get-Item $Apk).Length/1MB,2)) MB) -> ${Vps}:$remote"
 scp -i $Key -o StrictHostKeyChecking=no $Apk "$($Vps):$remote"
 if ($LASTEXITCODE -ne 0) { throw "scp 失败" }
 
