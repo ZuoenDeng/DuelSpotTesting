@@ -48,7 +48,7 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 构建标识：用于确认浏览器加载的是最新 JS（缓存排查用）
-const APP_BUILD = '2026-12-14 09:15 · 力控压接';
+const APP_BUILD = '2026-12-14 09:35 · 压接方向修正';
 
 const SETTINGS_KEY = 'cl257r.web.settings.v2';
 const STATUS_KEYS = ['inPosition', 'homingDone', 'running', 'fault', 'enabled', 'positiveLimit', 'negativeLimit'];
@@ -1129,7 +1129,8 @@ class AppController {
         phase: 'moving',
         message: `压接中…（${travelMm.toFixed(2)} mm / ${profileSec.toFixed(1)} s / 受力 ${forceKg.toFixed(2)} kg）`,
       });
-      await this.#stepper.startRelativeMove(mmToCounts(travelMm, this.#countsParams()), {
+      // 向下压接 = 负方向（与「上升」正计数相反）
+      await this.#stepper.startRelativeMove(-mmToCounts(travelMm, this.#countsParams()), {
         speed: speedRpm,
         accel: rampMs,
         decel: rampMs,
@@ -1171,7 +1172,7 @@ class AppController {
           { speed: returnRpm, accel: rampMs, decel: rampMs },
           { timeoutMs: 600, retries: 1 },
         );
-        await this.#stepper.startRelativeMove(-movedCounts, {
+        await this.#stepper.startRelativeMove(movedCounts, {
           speed: returnRpm,
           accel: rampMs,
           decel: rampMs,
