@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -378,48 +380,50 @@ private fun EditableValueBox(
         text = if (parsed != null) "%.${decimals}f".format(parsed) else formatted
     }
 
-    OutlinedTextField(
-        value = text,
-        onValueChange = { input ->
-            val filtered = input.filter { it.isDigit() || it == '.' }
-            if (filtered.count { it == '.' } <= 1) {
-                text = filtered
-                // 边输入边提交，避免点「开始测试」时来不及回车
-                filtered.toDoubleOrNull()?.let { onCommit(it) }
-            }
-        },
+    Row(
         modifier = modifier
-            .height(58.dp)
-            .onFocusChanged {
-                val nowFocused = it.isFocused
-                if (focused && !nowFocused) commit()
-                focused = nowFocused
+            .height(48.dp)
+            .background(FieldBackground, RoundedCornerShape(10.dp))
+            .border(1.dp, if (focused) BrandBlue else BorderColor, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        BasicTextField(
+            value = text,
+            onValueChange = { input ->
+                val filtered = input.filter { it.isDigit() || it == '.' }
+                if (filtered.count { it == '.' } <= 1) {
+                    text = filtered
+                    // 边输入边提交，避免点「开始测试」时来不及回车
+                    filtered.toDoubleOrNull()?.let { onCommit(it) }
+                }
             },
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            textAlign = TextAlign.Center,
-            fontFamily = FontFamily.Monospace,
-        ),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = {
-            commit()
-            focusManager.clearFocus()
-        }),
-        trailingIcon = { Text(unit, fontSize = 12.sp, color = TextSecondary) },
-        shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = FieldBackground,
-            unfocusedContainerColor = FieldBackground,
-            focusedBorderColor = BrandBlue,
-            unfocusedBorderColor = BorderColor,
-        ),
-    )
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                textAlign = TextAlign.Center,
+                fontFamily = FontFamily.Monospace,
+            ),
+            cursorBrush = SolidColor(BrandBlue),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                commit()
+                focusManager.clearFocus()
+            }),
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged {
+                    val nowFocused = it.isFocused
+                    if (focused && !nowFocused) commit()
+                    focused = nowFocused
+                },
+        )
+        Text(unit, fontSize = 12.sp, color = TextSecondary)
+    }
 }
-
-/** 小号方形按钮：宽度固定，避免把数值框挤窄 */
 @Composable
 private fun SmallButton(label: String, onClick: () -> Unit) {
     OutlinedButton(
