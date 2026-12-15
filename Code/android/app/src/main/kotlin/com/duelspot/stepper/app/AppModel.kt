@@ -51,12 +51,16 @@ object AppConfig {
 
     /** 压接/返回单程固定时长（ms）：不论行程多少都按此时长走完（慢→快→慢） */
     const val PRESS_PROFILE_MS = 2_000L
+    /** 两段压接：快速接近阶段，测力超过空载基线这么多就切换慢速压接 */
+    const val CONTACT_DELTA_KG = 0.30
+    /** 两段压接：慢速压接速度（mm/s），速度越低力过冲越小 */
+    const val CREEP_SPEED_MM_PER_SEC = 0.40
 
     /** 压接过程中测力轮询间隔（ms） */
-    const val FORCE_POLL_MS = 50L
+    const val FORCE_POLL_MS = 10L
 
     /** 受力达标后快速停止的减速时间（ms） */
-    const val FAST_STOP_DECEL_MS = 100
+    const val FAST_STOP_DECEL_MS = 50
 
     const val MOVE_TIMEOUT_MS = 15_000L
     const val HOMING_TIMEOUT_MS = 20_000L

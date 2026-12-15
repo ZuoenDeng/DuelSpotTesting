@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -531,6 +531,34 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         safetyJob = null
     }
 
+    /** 压接停止：缩短减速并发送停止（Bit5+Bit2），运动中也能立即生效 */
+    private suspend fun stopPressMotion() {
+        runCatching {
+            withStepper { stopMotion() }
+        }
+    }
+
+    /** 等电机停稳，期间持续读测力并检查安全限值/驱动器故障 */
+    private suspend fun waitForMotionStop(safetyLimitKg: Double, timeoutMs: Long = 2000) {
+        var waited = 0L
+        while (waited < timeoutMs) {
+            pollWeight()
+            pollStepper()
+            val force = _state.value.snapshot.weightKg ?: 0.0
+            if (force >= safetyLimitKg) {
+                runCatching { withStepper { emergencyStop() } }
+                throw IllegalStateException("受力超限 %.3f kg（安全限值 %.3f kg），已急停".format(force, safetyLimitKg))
+            }
+            val word = _state.value.monitor?.statusWord
+            if (word != null && (word shr 3) and 1 == 1) {
+                throw IllegalStateException("驱动器报故障，请检查 P0B-08")
+            }
+            if (word == null || ((word shr 2) and 1) == 0) return
+            delay(50)
+            waited += 50
+        }
+    }
+
     /** 长按：一次下发到最大行程（速度 = 步长 mm/s），松开立即停止 */
     fun jogStart(direction: Int) {
         if (!motionReady()) return
@@ -843,31 +871,30 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val peakMmPerSec = process.travelMm / effectiveSec
                 val speedRpm = (peakMmPerSec * 60.0 / leadMm()).toInt().coerceAtLeast(1)
 
-                // 向下压接 = 负方向
+                val travelCounts = mmToCounts(process.travelMm)
+                // 超出设定受力太多的安全限值：兜底急停，防止压坏工件
+                val safetyLimitKg = process.forceKg * 1.5 + 1.0
+
+                // 空载基线：快速接近阶段用「基线 + 0.3 kg」判定接触
+                pollWeight()
+                val baselineForce = _state.value.snapshot.weightKg ?: 0.0
+                val contactThreshold = baselineForce + AppConfig.CONTACT_DELTA_KG
+
+                // 第一段：快速接近（约 2 s 梯形曲线）
                 withStepper {
                     setPositioningParams(speedRpm, rampMs, fastDecelMs)
-                    startRelativeMove(mmToCounts(-process.travelMm))
+                    startRelativeMove(-travelCounts)
                 }
                 axisDown = true
 
-                // 超出设定受力太多的安全限值：兜底急停，防止压坏工件
-                val safetyLimitKg = process.forceKg * 1.5 + 1.0
-                var sawRunning = false
                 var forceReached = false
-                var lastStatusPoll = 0L
-                val deadline = System.currentTimeMillis() + AppConfig.PRESS_PROFILE_MS + 1500
+                var contactDetected = false
+                val moveStart = System.currentTimeMillis()
+                val expectedEnd = moveStart + AppConfig.PRESS_PROFILE_MS + 150
+                val deadline = moveStart + AppConfig.PRESS_PROFILE_MS + 1500
+                // 快速接近阶段只读测力（不穿插读驱动器状态），采样约 40 ms/次
                 while (System.currentTimeMillis() < deadline) {
-                    // 测力优先：每轮都读测力，驱动器状态约每 400ms 读一次，减少总线占用、提高采样率
                     pollWeight()
-                    val now = System.currentTimeMillis()
-                    if (now - lastStatusPoll >= 400) {
-                        lastStatusPoll = now
-                        pollStepper()
-                        val word = _state.value.monitor?.statusWord
-                        if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
-                        if (word != null && (word shr 2) and 1 == 1) sawRunning = true
-                        else if (sawRunning) break
-                    }
                     val force = _state.value.snapshot.weightKg ?: 0.0
                     if (force >= safetyLimitKg) {
                         runCatching { withStepper { emergencyStop() } }
@@ -876,33 +903,74 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     if (force >= process.forceKg) {
                         forceReached = true
                         appendLog("INFO", "", "受力达标：%.3f kg（设定 %.3f kg）".format(force, process.forceKg))
-                        runCatching {
-                            withStepper {
-                                setPositioningParams(null, null, AppConfig.FAST_STOP_DECEL_MS)
-                                stopMotion()
-                            }
-                        }
+                        stopPressMotion()
                         break
+                    }
+                    if (force >= contactThreshold) {
+                        contactDetected = true
+                        appendLog("INFO", "", "检测到接触：%.3f kg，切换慢速压接".format(force))
+                        stopPressMotion()
+                        break
+                    }
+                    if (System.currentTimeMillis() >= expectedEnd) {
+                        pollStepper()
+                        val word = _state.value.monitor?.statusWord
+                        if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
+                        if (word == null || ((word shr 2) and 1) == 0) break
                     }
                     delay(AppConfig.FORCE_POLL_MS)
                 }
-                // 受力未达标时也要等电机走完行程、停稳后再保压
-                if (forceReached || sawRunning) {
-                    var waited = 0
-                    while (waited < 2000) {
-                        pollWeight()
-                        pollStepper()
-                        val settleForce = _state.value.snapshot.weightKg ?: 0.0
-                        if (settleForce >= safetyLimitKg) {
-                            runCatching { withStepper { emergencyStop() } }
-                            throw IllegalStateException("停止过程中受力超限 %.3f kg，已急停".format(settleForce))
-                        }
-                        val runWord = _state.value.monitor?.statusWord
-                        if (runWord == null || ((runWord shr 2) and 1) == 0) break
-                        delay(80)
-                        waited += 80
+                waitForMotionStop(safetyLimitKg)
+                if (!forceReached) {
+                    val settledForce = _state.value.snapshot.weightKg ?: 0.0
+                    if (settledForce >= process.forceKg) {
+                        forceReached = true
+                        appendLog("INFO", "", "停止后受力达标：%.3f kg（设定 %.3f kg）".format(settledForce, process.forceKg))
                     }
                 }
+
+                // 第二段：接触后慢速压到设定受力，减小停止过冲
+                if (contactDetected && !forceReached) {
+                    val posAfterFast = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
+                    val remaining = travelCounts - kotlin.math.abs(posAfterFast - startCounts)
+                    if (remaining > 5) {
+                        val creepRpm = ((AppConfig.CREEP_SPEED_MM_PER_SEC * 60.0) / leadMm()).toInt().coerceAtLeast(1)
+                        withStepper {
+                            setPositioningParams(creepRpm, AppConfig.ACCEL_MS, AppConfig.FAST_STOP_DECEL_MS)
+                            startRelativeMove(-remaining)
+                        }
+                        val creepSpeedMmPerSec = creepRpm * leadMm() / 60.0
+                        val creepMm = countsToMm(remaining)
+                        val creepExpectedMs = (0.5 * AppConfig.ACCEL_MS + 0.5 * AppConfig.FAST_STOP_DECEL_MS +
+                            creepMm / creepSpeedMmPerSec * 1000.0).toLong()
+                        val creepStart = System.currentTimeMillis()
+                        val creepExpectedEnd = creepStart + creepExpectedMs + 200
+                        val creepDeadline = creepStart + creepExpectedMs + 1500
+                        while (System.currentTimeMillis() < creepDeadline) {
+                            pollWeight()
+                            val force = _state.value.snapshot.weightKg ?: 0.0
+                            if (force >= safetyLimitKg) {
+                                runCatching { withStepper { emergencyStop() } }
+                                throw IllegalStateException("受力超限 %.3f kg（安全限值 %.3f kg），已急停".format(force, safetyLimitKg))
+                            }
+                            if (force >= process.forceKg) {
+                                forceReached = true
+                                appendLog("INFO", "", "受力达标：%.3f kg（设定 %.3f kg）".format(force, process.forceKg))
+                                stopPressMotion()
+                                break
+                            }
+                            if (System.currentTimeMillis() >= creepExpectedEnd) {
+                                pollStepper()
+                                val word = _state.value.monitor?.statusWord
+                                if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
+                                if (word == null || ((word shr 2) and 1) == 0) break
+                            }
+                            delay(AppConfig.FORCE_POLL_MS)
+                        }
+                        waitForMotionStop(safetyLimitKg)
+                    }
+                }
+
                 val stopCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
                 val movedCounts = kotlin.math.abs(stopCounts - startCounts)
                 val movedMm = countsToMm(movedCounts)
