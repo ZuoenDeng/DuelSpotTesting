@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,6 +20,16 @@ class MainActivity : ComponentActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 CommViewModel(application) as T
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.setAppVisible(false)
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

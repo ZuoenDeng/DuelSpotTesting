@@ -59,11 +59,18 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var safetyJob: Job? = null
     private var testJob: Job? = null
 
+    @Volatile
+    private var appVisible = true
     private var motionBusy = false
     private var jogActive = false
     private val failures = mutableMapOf<DeviceKey, Int>()
     private val skipUntil = mutableMapOf<DeviceKey, Long>()
     private val logRing = ArrayDeque<LogEntry>()
+    private val logEntriesFlow = MutableStateFlow<List<LogEntry>>(emptyList())
+    /** 界面日志流：单独限流刷新(约4Hz)，避免每帧串口数据都整页重组 */
+    val logEntries: StateFlow<List<LogEntry>> = logEntriesFlow.asStateFlow()
+    private val logFlushLock = Any()
+    private var logFlushJob: Job? = null
 
     init {
         refreshPorts()
@@ -320,10 +327,19 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ------------------------------ 轮询 ------------------------------ */
 
+    /** 界面可见性：后台且没有运动/测试时暂停空闲轮询，降低 CPU/总线占用 */
+    fun setAppVisible(visible: Boolean) {
+        appVisible = visible
+    }
+
     private fun startPolling() {
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
             while (isActive) {
+                if (!appVisible && !motionBusy && testJob?.isActive != true) {
+                    delay(500)
+                    continue
+                }
                 val started = System.currentTimeMillis()
                 pollOnce()
                 val elapsed = System.currentTimeMillis() - started
@@ -1170,13 +1186,29 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             logRing.addFirst(entry)
             while (logRing.size > 3000) logRing.removeLast()
         }
-        _state.update { it.copy(log = logRing.toList()) }
+        // 限流刷新界面日志（显示最近 500 条；上传日志仍使用完整 3000 条缓冲）
+        synchronized(logFlushLock) {
+            if (logFlushJob?.isActive != true) {
+                logFlushJob = viewModelScope.launch {
+                    delay(250)
+                    synchronized(logFlushLock) { logFlushJob = null }
+                    logEntriesFlow.value = synchronized(logRing) { logRing.take(500) }
+                }
+            }
+        }
     }
 
     fun clearLog() {
         synchronized(logRing) { logRing.clear() }
-        _state.update { it.copy(log = emptyList()) }
+        synchronized(logFlushLock) {
+            logFlushJob?.cancel()
+            logFlushJob = null
+        }
+        logEntriesFlow.value = emptyList()
     }
+
+    /** 当前完整日志快照（上传用） */
+    private fun logSnapshot(): List<LogEntry> = synchronized(logRing) { logRing.toList() }
 
     /** 检查并安装 VPS 上的新版本 */
     private var updateJob: Job? = null
@@ -1214,7 +1246,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** 上传当前操作日志到 VPS（/upload），便于远程排查 */
     fun uploadLog() {
-        val entries = _state.value.log
+        val entries = logSnapshot()
         val text = buildString {
             appendLine("DuelSpotStepper 日志 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
             entries.forEach { appendLine("${it.time} [${it.direction}] ${it.hex} ${it.note}") }
@@ -1237,7 +1269,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 失联时静默上传一份日志，不打扰界面 */
     private fun uploadLogSilent() {
-        val entries = _state.value.log
+        val entries = logSnapshot()
         val text = buildString {
             appendLine("DuelSpotStepper 日志 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
             entries.forEach { appendLine("${it.time} [${it.direction}] ${it.hex} ${it.note}") }

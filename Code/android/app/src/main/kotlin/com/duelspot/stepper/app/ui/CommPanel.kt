@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app.ui
+﻿package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.Intent
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -103,7 +104,7 @@ fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
             when (tab) {
                 0 -> DeviceTab(state, viewModel)
                 1 -> MonitorTab(state)
-                else -> LogTab(state, viewModel)
+                else -> LogTab(viewModel)
             }
         }
     }
@@ -325,17 +326,18 @@ private fun KvRow(label: String, value: String) {
 /* ------------------------------ 日志页 ------------------------------ */
 
 @Composable
-private fun LogTab(state: UiState, viewModel: CommViewModel) {
+private fun LogTab(viewModel: CommViewModel) {
+    val logs by viewModel.logEntries.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("通信日志（${state.log.size} 条）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("通信日志（显示最近 ${logs.size} 条）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { viewModel.uploadLog() }) { Text("上传日志") }
             TextButton(onClick = { viewModel.clearLog() }) { Text("清空") }
         }
         HorizontalDivider(color = BorderColor)
         LazyColumn(Modifier.weight(1f)) {
-            items(state.log) { entry ->
+            items(logs) { entry ->
                 val color = when (entry.direction) {
                     "TX" -> BrandBlue
                     "RX" -> SuccessGreen

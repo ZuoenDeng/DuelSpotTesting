@@ -1,4 +1,4 @@
-package com.duelspot.stepper.transport.serial
+﻿package com.duelspot.stepper.transport.serial
 
 import com.duelspot.stepper.core.modbus.SerialConfig
 import com.duelspot.stepper.core.modbus.SerialTransport
@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -47,7 +48,7 @@ class TtySerialTransport(
         errorCallback = callback
     }
 
-    override suspend fun open(config: SerialConfig) {
+    override suspend fun open(config: SerialConfig) = withContext(Dispatchers.IO) {
         val path = config.nodePath.ifBlank { nodePath }
         if (path.isBlank()) throw TransportException("未指定串口节点，例如 /dev/ttyS1")
         ensureAccessible(path)
@@ -72,7 +73,7 @@ class TtySerialTransport(
         startReadLoop()
     }
 
-    override suspend fun close() {
+    override suspend fun close() = withContext(Dispatchers.IO) {
         isOpen = false
         readJob?.cancel()
         readJob = null
@@ -84,7 +85,7 @@ class TtySerialTransport(
         fileDescriptor = null
     }
 
-    override suspend fun write(bytes: ByteArray) {
+    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         val descriptor = fileDescriptor ?: throw TransportException("串口未打开")
         val written = NativeSerialPort.write(descriptor, bytes, bytes.size)
         if (written < 0) throw TransportException("串口写入失败：$nodePath")

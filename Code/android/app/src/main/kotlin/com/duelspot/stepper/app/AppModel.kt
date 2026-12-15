@@ -166,7 +166,6 @@ data class UiState(
     val monitor: MonitorSnapshotView? = null,
     val snapshot: DeviceSnapshot = DeviceSnapshot(),
     val stats: StatsView = StatsView(),
-    val log: List<LogEntry> = emptyList(),
     val process: ProcessSettings = ProcessSettings(),
     val test: TestRun = TestRun(),
     val records: List<TestRecord> = emptyList(),
