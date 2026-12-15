@@ -3,7 +3,10 @@ package com.duelspot.stepper.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -339,29 +343,30 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun RepeatSmallButton(label: String, onStep: () -> Unit) {
     val scope = rememberCoroutineScope()
-    OutlinedButton(
-        onClick = {},
-        shape = RoundedCornerShape(10.dp),
+    Box(
         modifier = Modifier
             .width(50.dp)
             .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, BrandBlue, RoundedCornerShape(10.dp))
+            .background(Color.White)
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        onStep()
-                        val job = scope.launch {
-                            delay(400)
-                            while (isActive) {
-                                onStep()
-                                delay(90)
-                            }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onStep()
+                    var job: kotlinx.coroutines.Job? = null
+                    job = scope.launch {
+                        delay(400)
+                        while (isActive) {
+                            onStep()
+                            delay(90)
                         }
-                        tryAwaitRelease()
-                        job.cancel()
-                    },
-                )
+                    }
+                    waitForUpOrCancellation()
+                    job?.cancel()
+                }
             },
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(label, fontSize = 13.sp, color = BrandBlue, maxLines = 1, softWrap = false)
     }
@@ -466,32 +471,34 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
 @Composable
 private fun HoldJogButton(label: String, direction: Int, viewModel: CommViewModel, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
-    Button(
-        onClick = {},
-        colors = ButtonDefaults.buttonColors(containerColor = BrandBlueSoft, contentColor = BrandBlue),
-        shape = RoundedCornerShape(10.dp),
+    Box(
         modifier = modifier
             .height(52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, BrandBlue, RoundedCornerShape(10.dp))
+            .background(BrandBlueSoft)
             .pointerInput(direction) {
-                detectTapGestures(
-                    onPress = {
-                        var longPress = false
-                        val job = scope.launch {
-                            delay(350)
-                            longPress = true
-                            viewModel.jogStart(direction)
-                        }
-                        val released = tryAwaitRelease()
-                        if (!longPress) {
-                            job.cancel()
-                            if (released) viewModel.jogStep(direction)
-                        } else {
-                            viewModel.jogStop()
-                        }
-                    },
-                )
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var longPressed = false
+                    val job = scope.launch {
+                        delay(350)
+                        longPressed = true
+                        viewModel.jogStart(direction)
+                    }
+                    val up = waitForUpOrCancellation()
+                    job.cancel()
+                    if (longPressed) {
+                        viewModel.jogStop()
+                    } else if (up != null) {
+                        viewModel.jogStep(direction)
+                    }
+                }
             },
-    ) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, color = BrandBlue)
+    }
 }
 
 @Composable
@@ -504,7 +511,15 @@ private fun BigValueCard(title: String, value: String, unit: String, modifier: M
         Column(Modifier.padding(12.dp)) {
             Text(title, fontSize = 13.sp, color = TextSecondary)
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .background(FieldBackground, RoundedCornerShape(10.dp))
+                    .border(1.dp, BorderColor, RoundedCornerShape(10.dp)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
                 Text(value, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TextPrimary, fontFamily = FontFamily.Monospace)
                 Spacer(Modifier.width(8.dp))
                 Text(unit, fontSize = 16.sp, color = TextSecondary, modifier = Modifier.padding(bottom = 6.dp))
