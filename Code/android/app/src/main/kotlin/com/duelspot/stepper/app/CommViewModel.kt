@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -329,10 +329,14 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun pollOnce() {
-        if (motionBusy) return
-        pollStepper()
-        pollWeight()
-        pollResistance()
+        if (motionBusy) {
+            // 运动期间也刷新测力：测试循环自己会读测力，点动/长按则由这里读，避免力值冻结
+            if (testJob?.isActive != true) pollWeight()
+        } else {
+            pollStepper()
+            pollWeight()
+            pollResistance()
+        }
         master?.let { m ->
             _state.update {
                 it.copy(
@@ -798,6 +802,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 if (forceReached) {
                     var waited = 0
                     while (waited < 2000) {
+                        pollWeight()
                         pollStepper()
                         val runWord = _state.value.monitor?.statusWord
                         if (runWord == null || ((runWord shr 2) and 1) == 0) break
@@ -948,9 +953,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 检查并安装 VPS 上的新版本 */
+    private var updateJob: Job? = null
+
     fun checkUpdate() {
-        viewModelScope.launch {
-            _state.update { it.copy(error = "正在检查更新…") }
+        // 防止连点/重复触发导致并发下载
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            _state.update { it.copy(updateText = "检查中…") }
             try {
                 val pkg = getApplication<android.app.Application>().packageManager
                     .getPackageInfo(getApplication<android.app.Application>().packageName, 0)
@@ -961,12 +970,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(error = "已是最新版本 $currentName") }
                     return@launch
                 }
-                _state.update { it.copy(error = "发现新版本 ${info.versionName}，开始下载…") }
+                _state.update { it.copy(updateText = "下载 ${info.versionName}…") }
                 val apk = UpdateManager.download(getApplication(), info) { percent ->
-                    // 进度只在 25% 步进时更新，避免频繁弹提示
-                    if (percent == 0 || percent % 25 == 0) {
-                        _state.update { it.copy(error = "正在下载更新 $percent%（断线自动续传）") }
-                    }
+                    _state.update { it.copy(updateText = "下载 ${info.versionName} $percent%") }
                 }
                 UpdateManager.install(getApplication(), apk)
                 _state.update { it.copy(error = "下载完成，请按系统提示安装") }
@@ -975,6 +981,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val message = CommErrors.describe(e)
                 _state.update { it.copy(error = "检查更新失败：$message") }
                 appendLog("ERR", "", "检查更新失败：$message")
+            } finally {
+                _state.update { it.copy(updateText = null) }
             }
         }
     }

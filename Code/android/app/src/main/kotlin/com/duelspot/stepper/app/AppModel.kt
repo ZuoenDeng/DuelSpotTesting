@@ -164,6 +164,8 @@ data class UiState(
     val offlineAlert: List<DeviceStatus> = emptyList(),
     val lastExport: String? = null,
     val calibration: CalibrationView = CalibrationView(),
+    /** 检查更新/下载进度文本；非空时顶栏「检查更新」按钮显示它并禁用 */
+    val updateText: String? = null,
 )
 
 data class CalibrationView(

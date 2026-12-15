@@ -55,6 +55,11 @@ object UpdateManager {
         withContext(Dispatchers.IO) {
             val target = File(context.cacheDir, "update-${info.versionCode}.apk")
             val part = File(context.cacheDir, "update-${info.versionCode}.apk.part")
+            // 已下载且校验通过：直接复用，避免重复点击/安装取消后再次从头下载
+            if (target.exists() && info.sha256 != null) {
+                val existingSha = runCatching { sha256(target) }.getOrNull()
+                if (existingSha.equals(info.sha256, ignoreCase = true)) return@withContext target
+            }
             var lastError: Exception? = null
             for (attempt in 1..8) {
                 try {

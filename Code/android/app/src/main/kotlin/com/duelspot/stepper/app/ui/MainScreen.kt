@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app.ui
+package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -225,8 +225,8 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> 
             TextButton(onClick = onScreenshot) {
                 Text("截图", fontSize = 12.sp, color = BrandBlue)
             }
-            TextButton(onClick = onCheckUpdate) {
-                Text("检查更新", fontSize = 12.sp, color = BrandBlue)
+            TextButton(onClick = onCheckUpdate, enabled = state.updateText == null) {
+                Text(state.updateText ?: "检查更新", fontSize = 12.sp, color = if (state.updateText == null) BrandBlue else TextMuted)
             }
             Text("流水号 ${"%03d".format((state.records.maxOfOrNull { it.seq } ?: 0) + 1)}", fontSize = 12.sp, color = TextSecondary)
             Spacer(Modifier.width(16.dp))
