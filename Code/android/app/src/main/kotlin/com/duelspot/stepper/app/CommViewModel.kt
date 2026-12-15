@@ -61,6 +61,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var motionBusy = false
     private var jogActive = false
     private val failures = mutableMapOf<DeviceKey, Int>()
+    private val skipUntil = mutableMapOf<DeviceKey, Long>()
     private val logRing = ArrayDeque<LogEntry>()
 
     init {
@@ -142,6 +143,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             weight = Y201Driver(master = m, slaveId = AppConfig.WEIGHT_SLAVE, weightSign = AppConfig.WEIGHT_SIGN)
 
             failures.clear()
+            skipUntil.clear()
             resetDeviceStates()
             val results = probeAll()
             val online = results.count { it.second }
@@ -318,8 +320,10 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
             while (isActive) {
+                val started = System.currentTimeMillis()
                 pollOnce()
-                delay(AppConfig.POLL_INTERVAL_MS)
+                val elapsed = System.currentTimeMillis() - started
+                delay((AppConfig.POLL_INTERVAL_MS - elapsed).coerceAtLeast(50))
             }
         }
     }
@@ -346,7 +350,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun pollStepper() {
         val s = stepper ?: return
-        if (_state.value.devices[DeviceKey.STEPPER]?.state == DeviceState.IGNORED) return
+        val stateNow = _state.value.devices[DeviceKey.STEPPER]?.state
+        if (stateNow == DeviceState.IGNORED) return
+        if (stateNow == DeviceState.OFFLINE && System.currentTimeMillis() < (skipUntil[DeviceKey.STEPPER] ?: 0L)) return
         try {
             val monitor = s.readMonitor()
             failures[DeviceKey.STEPPER] = 0
@@ -380,7 +386,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun pollWeight() {
         val w = weight ?: return
-        if (_state.value.devices[DeviceKey.WEIGHT]?.state == DeviceState.IGNORED) return
+        val stateNow = _state.value.devices[DeviceKey.WEIGHT]?.state
+        if (stateNow == DeviceState.IGNORED) return
+        if (stateNow == DeviceState.OFFLINE && System.currentTimeMillis() < (skipUntil[DeviceKey.WEIGHT] ?: 0L)) return
         try {
             val wasOffline = _state.value.devices[DeviceKey.WEIGHT]?.state == DeviceState.OFFLINE
             val reading = w.readWeight(timeoutMs = 400, retries = 1)
@@ -397,7 +405,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun pollResistance() {
         val r = resistance ?: return
-        if (_state.value.devices[DeviceKey.RESISTANCE]?.state == DeviceState.IGNORED) return
+        val stateNow = _state.value.devices[DeviceKey.RESISTANCE]?.state
+        if (stateNow == DeviceState.IGNORED) return
+        if (stateNow == DeviceState.OFFLINE && System.currentTimeMillis() < (skipUntil[DeviceKey.RESISTANCE] ?: 0L)) return
         try {
             val wasOffline = _state.value.devices[DeviceKey.RESISTANCE]?.state == DeviceState.OFFLINE
             val snapshot = r.readChannels(timeoutMs = 600, retries = 2)
@@ -420,6 +430,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         if (count < 3) return
 
         val wasOnline = _state.value.devices[key]?.state == DeviceState.ONLINE
+        skipUntil[key] = System.currentTimeMillis() + 3000L
         setDevice(key, DeviceState.OFFLINE, "", message)
         if (wasOnline) {
             appendLog("ERR", "", "${key.short} 失联：$message")
@@ -758,14 +769,19 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
                 var sawRunning = false
                 var forceReached = false
+                var tick = 0
                 val deadline = System.currentTimeMillis() + AppConfig.PRESS_PROFILE_MS + 1500
                 while (System.currentTimeMillis() < deadline) {
-                    pollOnce()
-                    val monitor = _state.value.monitor
-                    val word = monitor?.statusWord
-                    if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
-                    if (word != null && (word shr 2) and 1 == 1) sawRunning = true
-                    else if (sawRunning) break
+                    // 运动期间 pollOnce() 会直接返回，这里直接读测力（每轮）与驱动器状态（每 3 轮）
+                    pollWeight()
+                    if (tick % 3 == 0) {
+                        pollStepper()
+                        val word = _state.value.monitor?.statusWord
+                        if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
+                        if (word != null && (word shr 2) and 1 == 1) sawRunning = true
+                        else if (sawRunning) break
+                    }
+                    tick++
                     val force = _state.value.snapshot.weightKg ?: 0.0
                     if (force >= process.forceKg) {
                         forceReached = true
@@ -782,7 +798,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 if (forceReached) {
                     var waited = 0
                     while (waited < 2000) {
-                        pollOnce()
+                        pollStepper()
                         val runWord = _state.value.monitor?.statusWord
                         if (runWord == null || ((runWord shr 2) and 1) == 0) break
                         delay(80)

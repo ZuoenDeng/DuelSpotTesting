@@ -57,7 +57,7 @@ object AppConfig {
 
     const val MOVE_TIMEOUT_MS = 15_000L
     const val HOMING_TIMEOUT_MS = 20_000L
-    const val POLL_INTERVAL_MS = 500L
+    const val POLL_INTERVAL_MS = 300L
 
     const val FORCE_TOLERANCE_KG = 0.05
     const val RESISTANCE_MIN_OHM = 10.0
