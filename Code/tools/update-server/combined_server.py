@@ -138,21 +138,46 @@ class Handler(socketserver.BaseRequestHandler):
             self.respond(sock, 200, b"" if method == "HEAD" else data, "text/html; charset=utf-8", len(data))
             return
         if os.path.isfile(full):
-            with open(full, "rb") as fp:
-                data = fp.read()
+            size = os.path.getsize(full)
             mime = MIME.get(os.path.splitext(full)[1].lower(), "application/octet-stream")
-            self.respond(sock, 200, b"" if method == "HEAD" else data, mime, len(data))
+            start = 0
+            status = 200
+            extra = {"Accept-Ranges": "bytes"}
+            range_header = headers.get("range", "")
+            if range_header.startswith("bytes="):
+                spec = range_header[6:].split("-", 1)[0]
+                if spec.isdigit():
+                    start = int(spec)
+            if start > 0:
+                if start >= size:
+                    self.respond(sock, 416, b"", mime, 0, {"Content-Range": f"bytes */{size}"})
+                    return
+                status = 206
+                extra["Content-Range"] = f"bytes {start}-{size - 1}/{size}"
+            with open(full, "rb") as fp:
+                if start:
+                    fp.seek(start)
+                data = fp.read()
+            self.respond(sock, status, b"" if method == "HEAD" else data, mime, len(data), extra)
             return
         self.respond(sock, 404, b"not found", "text/plain")
 
-    def respond(self, sock, code, body, mime, length=None):
-        reason = {200: "OK", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed"}.get(code, "OK")
+    def respond(self, sock, code, body, mime, length=None, extra=None):
+        reason = {
+            200: "OK",
+            206: "Partial Content",
+            403: "Forbidden",
+            404: "Not Found",
+            405: "Method Not Allowed",
+            416: "Range Not Satisfiable",
+        }.get(code, "OK")
         size = len(body) if length is None else length
         header = (
             f"HTTP/1.1 {code} {reason}\r\n"
             f"Content-Type: {mime}\r\n"
             f"Content-Length: {size}\r\n"
-            "Connection: close\r\n\r\n"
+            + "".join(f"{k}: {v}\r\n" for k, v in (extra or {}).items())
+            + "Connection: close\r\n\r\n"
         )
         try:
             sock.sendall(header.encode() + body)

@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -929,7 +929,10 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _state.update { it.copy(error = "发现新版本 ${info.versionName}，开始下载…") }
                 val apk = UpdateManager.download(getApplication(), info) { percent ->
-                    _state.update { it.copy(error = "正在下载更新 $percent%") }
+                    // 进度只在 25% 步进时更新，避免频繁弹提示
+                    if (percent == 0 || percent % 25 == 0) {
+                        _state.update { it.copy(error = "正在下载更新 $percent%（断线自动续传）") }
+                    }
                 }
                 UpdateManager.install(getApplication(), apk)
                 _state.update { it.copy(error = "下载完成，请按系统提示安装") }
