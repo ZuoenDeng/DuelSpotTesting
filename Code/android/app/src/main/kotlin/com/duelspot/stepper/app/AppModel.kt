@@ -50,7 +50,7 @@ object AppConfig {
     const val PRESS_PROFILE_MS = 2_000L
 
     /** 压接过程中测力轮询间隔（ms） */
-    const val FORCE_POLL_MS = 120L
+    const val FORCE_POLL_MS = 50L
 
     /** 受力达标后快速停止的减速时间（ms） */
     const val FAST_STOP_DECEL_MS = 100

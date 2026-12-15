@@ -197,14 +197,14 @@ export class Cl257rDriver {
     return this.startMove({ targetCounts, absolute: true, ...params }, options);
   }
 
-  /** 停止（控制字 Bit5） */
+  /** 停止（控制字 Bit5，必须带 Bit2 打断位，运动中才生效） */
   stop(options = {}) {
-    return this.writeControlWord(encodeControlWord({ stop: true }), options);
+    return this.writeControlWord(encodeControlWord({ stop: true, interrupt: true }), options);
   }
 
-  /** 急停（控制字 Bit6） */
+  /** 急停（控制字 Bit6，同样带打断位） */
   emergencyStop(options = {}) {
-    return this.writeControlWord(encodeControlWord({ emergencyStop: true }), options);
+    return this.writeControlWord(encodeControlWord({ emergencyStop: true, interrupt: true }), options);
   }
 
   /** 回零（控制字 Bit4 上升沿） */

@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.driver.cl257r
+package com.duelspot.stepper.driver.cl257r
 
 import com.duelspot.stepper.core.modbus.ModbusCrcException
 import com.duelspot.stepper.core.modbus.ModbusMaster
@@ -263,11 +263,18 @@ class Cl257rDriver(
         interrupt: Boolean = true,
     ) = startMove(targetCounts, absolute = true, interrupt = interrupt, speed = speed, accel = accel, decel = decel)
 
-    /** 停止（控制字 Bit5） */
-    suspend fun stopMotion() = writeControlWord(1 shl ControlBits.STOP)
+    /**
+     * 停止（控制字 Bit5）。
+     * 必须同时置 Bit2「切换模式」，否则驱动器在定位运动执行期间会忽略新指令（手册 3.2.3）。
+     */
+    suspend fun stopMotion() = writeControlWord(
+        (1 shl ControlBits.STOP) or (1 shl ControlBits.INTERRUPT),
+    )
 
-    /** 急停（控制字 Bit6） */
-    suspend fun emergencyStop() = writeControlWord(1 shl ControlBits.EMERGENCY_STOP)
+    /** 急停（控制字 Bit6），同样带 Bit2 打断位，运动中才生效 */
+    suspend fun emergencyStop() = writeControlWord(
+        (1 shl ControlBits.EMERGENCY_STOP) or (1 shl ControlBits.INTERRUPT),
+    )
 
     /** 回零（控制字 Bit4） */
     suspend fun home() = writeControlWord(1 shl ControlBits.HOMING)

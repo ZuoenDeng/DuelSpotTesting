@@ -777,24 +777,32 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     startRelativeMove(mmToCounts(-process.travelMm))
                 }
 
+                // 超出设定受力太多的安全限值：兜底急停，防止压坏工件
+                val safetyLimitKg = process.forceKg * 1.2 + 1.0
                 var sawRunning = false
                 var forceReached = false
-                var tick = 0
+                var lastStatusPoll = 0L
                 val deadline = System.currentTimeMillis() + AppConfig.PRESS_PROFILE_MS + 1500
                 while (System.currentTimeMillis() < deadline) {
-                    // 运动期间 pollOnce() 会直接返回，这里直接读测力（每轮）与驱动器状态（每 3 轮）
+                    // 测力优先：每轮都读测力，驱动器状态约每 400ms 读一次，减少总线占用、提高采样率
                     pollWeight()
-                    if (tick % 3 == 0) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastStatusPoll >= 400) {
+                        lastStatusPoll = now
                         pollStepper()
                         val word = _state.value.monitor?.statusWord
                         if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
                         if (word != null && (word shr 2) and 1 == 1) sawRunning = true
                         else if (sawRunning) break
                     }
-                    tick++
                     val force = _state.value.snapshot.weightKg ?: 0.0
+                    if (force >= safetyLimitKg) {
+                        runCatching { withStepper { emergencyStop() } }
+                        throw IllegalStateException("受力超限 %.3f kg（安全限值 %.3f kg），已急停".format(force, safetyLimitKg))
+                    }
                     if (force >= process.forceKg) {
                         forceReached = true
+                        appendLog("INFO", "", "受力达标：%.3f kg（设定 %.3f kg）".format(force, process.forceKg))
                         runCatching {
                             withStepper {
                                 setPositioningParams(null, null, AppConfig.FAST_STOP_DECEL_MS)
@@ -810,6 +818,11 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     while (waited < 2000) {
                         pollWeight()
                         pollStepper()
+                        val settleForce = _state.value.snapshot.weightKg ?: 0.0
+                        if (settleForce >= safetyLimitKg) {
+                            runCatching { withStepper { emergencyStop() } }
+                            throw IllegalStateException("停止过程中受力超限 %.3f kg，已急停".format(settleForce))
+                        }
                         val runWord = _state.value.monitor?.statusWord
                         if (runWord == null || ((runWord shr 2) and 1) == 0) break
                         delay(80)
@@ -834,24 +847,30 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 // 保压
+                // 保压：按真实时间计时（轮询耗时不能拉长保压时间），期间持续采样测力与电阻
                 val total = process.holdSec.coerceAtLeast(0.1)
-                var elapsed = 0.0
-                while (elapsed < total) {
-                    // 保压期间持续采样测力与电阻，判定用保压末的最新值
+                val holdEnd = System.currentTimeMillis() + (total * 1000).toLong()
+                while (System.currentTimeMillis() < holdEnd) {
                     pollWeight()
                     pollResistance()
-                    delay(100)
-                    elapsed += 0.1
+                    val holdForce = _state.value.snapshot.weightKg ?: 0.0
+                    if (holdForce >= safetyLimitKg) {
+                        runCatching { withStepper { emergencyStop() } }
+                        throw IllegalStateException("保压时受力超限 %.3f kg，已急停".format(holdForce))
+                    }
+                    val remaining = ((holdEnd - System.currentTimeMillis()) / 1000.0).coerceAtLeast(0.0)
                     _state.update {
                         it.copy(
                             test = it.test.copy(
                                 phase = TestPhase.HOLDING,
-                                message = "保压中…剩余 %.1f 秒".format((total - elapsed).coerceAtLeast(0.0)),
+                                message = "保压中…剩余 %.1f 秒".format(remaining),
                             ),
                         )
                     }
+                    delay(50)
                 }
-                pollOnce()
+                pollWeight()
+                pollResistance()
 
                 // 判定
                 pressure = _state.value.snapshot.weightKg ?: 0.0
