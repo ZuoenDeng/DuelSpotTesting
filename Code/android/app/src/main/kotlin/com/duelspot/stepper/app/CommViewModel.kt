@@ -969,7 +969,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                                 if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
                                 if (word == null || ((word shr 2) and 1) == 0) break
                             }
-                            delay(AppConfig.FORCE_POLL_MS)
+                            delay(AppConfig.CREEP_POLL_MS)
                         }
                         waitForMotionStop(safetyLimitKg)
                     }
