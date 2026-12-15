@@ -986,11 +986,10 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
 
-                // 复位参数在保压前写好，保压结束只发目标+控制字
+                // 复位参数在保压前写好，保压结束只发目标+控制字；回升用固定较快速度，不慢速回升
                 if (movedCounts > 0) {
-                    val returnPeak = movedMm / effectiveSec
-                    val returnRpm = (returnPeak * 60.0 / leadMm()).toInt().coerceAtLeast(1)
-                    withStepper { setPositioningParams(returnRpm, rampMs, fastDecelMs) }
+                    val returnRpm = (AppConfig.RETURN_SPEED_MM_PER_SEC * 60.0 / leadMm()).toInt().coerceAtLeast(1)
+                    withStepper { setPositioningParams(returnRpm, AppConfig.ACCEL_MS, AppConfig.DECEL_MS) }
                 }
 
                 // 保压
@@ -1081,8 +1080,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         val nowCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
                         val back = startCounts - nowCounts
                         if (back != 0) {
+                            val backRpm = (AppConfig.RETURN_SPEED_MM_PER_SEC * 60.0 / leadMm()).toInt().coerceAtLeast(1)
                             withStepper {
-                                setPositioningParams(null, AppConfig.FAST_STOP_DECEL_MS, AppConfig.FAST_STOP_DECEL_MS)
+                                setPositioningParams(backRpm, AppConfig.ACCEL_MS, AppConfig.DECEL_MS)
                                 startRelativeMove(back)
                                 waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
                             }

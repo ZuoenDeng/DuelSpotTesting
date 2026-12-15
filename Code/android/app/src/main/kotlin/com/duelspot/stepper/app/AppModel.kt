@@ -60,6 +60,8 @@ object AppConfig {
     const val FORCE_POLL_MS = 150L
     /** 慢速压接阶段测力轮询延时；加读取耗时后约 200 ms 一次 */
     const val CREEP_POLL_MS = 150L
+    /** 回升（复位）速度 mm/s：不做慢速回升 */
+    const val RETURN_SPEED_MM_PER_SEC = 10.0
 
     /** 受力达标后快速停止的减速时间（ms） */
     const val FAST_STOP_DECEL_MS = 50

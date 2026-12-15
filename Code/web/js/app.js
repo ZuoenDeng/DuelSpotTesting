@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -1189,11 +1189,11 @@ class AppController {
         `压接到位：命令 ${travelMm.toFixed(2)} mm，实际 ${movedMm.toFixed(2)} mm${forceReached ? '（受力达标停止）' : '（走满行程）'}`);
 
       // 复位参数在保压前就写好，保压结束即可直接发运动（减少保压后的等待）
-      const returnPeak = movedMm / effectiveSec;
-      const returnRpm = Math.max(1, Math.round((returnPeak * 60) / lead));
+      // 回升用固定较快速度（不做慢速回升）
+      const returnRpm = Math.max(1, Math.round((10 * 60) / lead));
       if (movedCounts > 0) {
         await this.#stepper.setPositioningParams(
-          { speed: returnRpm, accel: rampMs, decel: fastDecelMs },
+          { speed: returnRpm, accel: PROCESS_DEFAULTS.accelMs, decel: PROCESS_DEFAULTS.decelMs },
           { timeoutMs: 600, retries: 1 },
         );
       }
@@ -1275,6 +1275,11 @@ class AppController {
         const cur = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
         const back = startCounts - cur;
         if (back !== 0) {
+          const lead = Number(this.#countsParams().leadMm) > 0 ? Number(this.#countsParams().leadMm) : 4;
+          await this.#stepper.setPositioningParams(
+            { speed: Math.max(1, Math.round((10 * 60) / lead)), accel: PROCESS_DEFAULTS.accelMs, decel: PROCESS_DEFAULTS.decelMs },
+            { timeoutMs: 600, retries: 1 },
+          );
           await this.#stepper.startRelativeMove(back, { interrupt: true });
           await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.moveTimeoutMs });
         }
