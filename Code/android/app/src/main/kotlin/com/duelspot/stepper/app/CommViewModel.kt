@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -383,6 +383,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFailure(DeviceKey.STEPPER, e)
         }
@@ -402,6 +404,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(snapshot = it.snapshot.copy(weightKg = reading.kg, weightRaw = reading.raw))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFailure(DeviceKey.WEIGHT, e)
         }
@@ -421,6 +425,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(snapshot = it.snapshot.copy(resistanceOhm = snapshot.channels.firstOrNull()?.ohms))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFailure(DeviceKey.RESISTANCE, e)
         }
@@ -758,10 +764,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             )
             var pressure = 0.0
             var resistance: Double? = null
+            var startCounts = 0
+            var axisDown = false
             try {
                 val profileSec = AppConfig.PRESS_PROFILE_MS / 1000.0
                 val rampMs = (AppConfig.PRESS_PROFILE_MS / 2).toInt()
-                val startCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
+                startCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
                 // 驱动器在启动定位时锁定加速/减速时间，途中改 P10-34 不生效。
                 // 压接移动一开始就用「加速 1s + 减速 100ms」，并降低峰值速度，
                 // 保证总时长仍约 2s；受力达标时 Bit5 停止才能立即停住。
@@ -776,9 +784,10 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     setPositioningParams(speedRpm, rampMs, fastDecelMs)
                     startRelativeMove(mmToCounts(-process.travelMm))
                 }
+                axisDown = true
 
                 // 超出设定受力太多的安全限值：兜底急停，防止压坏工件
-                val safetyLimitKg = process.forceKg * 1.2 + 1.0
+                val safetyLimitKg = process.forceKg * 1.5 + 1.0
                 var sawRunning = false
                 var forceReached = false
                 var lastStatusPoll = 0L
@@ -834,8 +843,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val movedMm = countsToMm(movedCounts)
                 appendLog(
                     "INFO", "",
-                    "压接到位：命令 %.2f mm，实际 %.2f mm%s".format(
+                    "压接到位：命令 %.2f mm，实际 %.2f mm%s，停稳测力 %.3f kg".format(
                         process.travelMm, movedMm, if (forceReached) "（受力达标停止）" else "（走满行程）",
+                        _state.value.snapshot.weightKg ?: 0.0,
                     ),
                 )
 
@@ -896,6 +906,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         startRelativeMove(movedCounts)
                         waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
                     }
+                    axisDown = false
                     pollOnce()
                 }
 
@@ -926,6 +937,27 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 appendLog("INFO", "", "测试完成 #${record.seq}：压力 %.3f kg，电阻 %s，%s".format(
                     pressure, resistance?.let { "%.1f Ω".format(it) } ?: "-", if (pass) "合格" else "不合格"))
             } catch (e: Exception) {
+                // 任何中断（含安全保护）都先尝试把轴退回起点，避免停在压紧位置
+                if (axisDown) {
+                    val recovered = runCatching {
+                        val nowCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
+                        val back = startCounts - nowCounts
+                        if (back != 0) {
+                            withStepper {
+                                setPositioningParams(null, AppConfig.FAST_STOP_DECEL_MS, AppConfig.FAST_STOP_DECEL_MS)
+                                startRelativeMove(back)
+                                waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
+                            }
+                        }
+                        axisDown = false
+                        back
+                    }.getOrNull()
+                    if (recovered != null) {
+                        appendLog("INFO", "", "测试中断，已回升复位到起点")
+                    } else {
+                        appendLog("ERR", "", "测试中断，自动回升失败，请手动处理")
+                    }
+                }
                 val message = CommErrors.describe(e)
                 _state.update { it.copy(test = TestRun(TestPhase.ERROR, "测试中断：$message")) }
                 appendLog("ERR", "", "测试中断：$message")
