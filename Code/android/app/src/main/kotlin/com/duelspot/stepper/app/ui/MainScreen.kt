@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app.ui
+﻿package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +75,9 @@ import com.duelspot.stepper.app.ConnStatus
 import com.duelspot.stepper.app.DeviceKey
 import com.duelspot.stepper.app.TestPhase
 import com.duelspot.stepper.app.TestRecord
+import com.duelspot.stepper.app.DeviceSnapshot
+import com.duelspot.stepper.app.ProcessSettings
+import com.duelspot.stepper.app.TestRun
 import com.duelspot.stepper.app.UiState
 import com.duelspot.stepper.app.ScreenshotManager
 import com.duelspot.stepper.app.findActivity
@@ -121,12 +124,33 @@ fun MainScreen(viewModel: CommViewModel) {
                         .graphicsLayer(scaleX = scale, scaleY = scale),
                 ) {
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        TopBar(state, onOpenComm = { showDrawer = true }, onCheckUpdate = { viewModel.checkUpdate() }, onScreenshot = { context.findActivity()?.let { ScreenshotManager.captureAndUpload(it) } })
+                        TopBar(
+                            connection = state.connection,
+                            connText = state.connText,
+                            records = state.records,
+                            updateText = state.updateText,
+                            onOpenComm = { showDrawer = true },
+                            onCheckUpdate = { viewModel.checkUpdate() },
+                            onScreenshot = { context.findActivity()?.let { ScreenshotManager.captureAndUpload(it) } },
+                        )
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            LeftColumn(state, viewModel) { showRecords = true }
-                            MiddleColumn(state, viewModel, Modifier.weight(1f))
-                            RightColumn(state) { showRecords = true }
+                            LeftColumn(
+                                process = state.process,
+                                motionBusy = state.motionBusy,
+                                viewModel = viewModel,
+                            ) { showRecords = true }
+                            MiddleColumn(
+                                process = state.process,
+                                snapshot = state.snapshot,
+                                test = state.test,
+                                connection = state.connection,
+                                motionBusy = state.motionBusy,
+                                lastMotionNote = state.lastMotionNote,
+                                viewModel = viewModel,
+                                modifier = Modifier.weight(1f),
+                            )
+                            RightColumn(records = state.records) { showRecords = true }
                         }
                     }
                 }
@@ -185,7 +209,15 @@ fun MainScreen(viewModel: CommViewModel) {
 /* ------------------------------ 顶部 ------------------------------ */
 
 @Composable
-private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> Unit, onScreenshot: () -> Unit) {
+private fun TopBar(
+    connection: ConnStatus,
+    connText: String,
+    records: List<TestRecord>,
+    updateText: String?,
+    onOpenComm: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onScreenshot: () -> Unit,
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
@@ -210,13 +242,13 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> 
                     Box(
                         Modifier
                             .size(8.dp)
-                            .background(commDotColor(state.connection), CircleShape),
+                            .background(commDotColor(connection), CircleShape),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "RS-485 ${state.connText}",
+                        "RS-485 $connText",
                         fontSize = 12.sp,
-                        color = if (state.connection == ConnStatus.ERROR) ErrorRed else TextSecondary,
+                        color = if (connection == ConnStatus.ERROR) ErrorRed else TextSecondary,
                     )
                 }
             }
@@ -225,10 +257,10 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> 
             TextButton(onClick = onScreenshot) {
                 Text("截图", fontSize = 12.sp, color = BrandBlue)
             }
-            TextButton(onClick = onCheckUpdate, enabled = state.updateText == null) {
-                Text(state.updateText ?: "检查更新", fontSize = 12.sp, color = if (state.updateText == null) BrandBlue else TextMuted)
+            TextButton(onClick = onCheckUpdate, enabled = updateText == null) {
+                Text(updateText ?: "检查更新", fontSize = 12.sp, color = if (updateText == null) BrandBlue else TextMuted)
             }
-            Text("流水号 ${"%03d".format((state.records.maxOfOrNull { it.seq } ?: 0) + 1)}", fontSize = 12.sp, color = TextSecondary)
+            Text("流水号 ${"%03d".format((records.maxOfOrNull { it.seq } ?: 0) + 1)}", fontSize = 12.sp, color = TextSecondary)
             Spacer(Modifier.width(16.dp))
             Text("系统时间 ${currentClock()}", fontSize = 12.sp, color = TextSecondary)
         }
@@ -238,7 +270,7 @@ private fun TopBar(state: UiState, onOpenComm: () -> Unit, onCheckUpdate: () -> 
 /* ------------------------------ 左栏 ------------------------------ */
 
 @Composable
-private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () -> Unit) {
+private fun LeftColumn(process: ProcessSettings, motionBusy: Boolean, viewModel: CommViewModel, onBrowse: () -> Unit) {
     Column(Modifier.width(320.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -250,7 +282,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                     SmallButton("归零") { viewModel.clearTravel() }
                     RepeatSmallButton("减") { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) }
                     EditableValueBox(
-                        value = state.process.travelMm,
+                        value = process.travelMm,
                         decimals = 2,
                         unit = "mm",
                         modifier = Modifier.weight(1f),
@@ -263,7 +295,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
         StepCard(
             title = "受力设置",
             subtitle = "按「加 / 减」调整受力值",
-            value = state.process.forceKg,
+            value = process.forceKg,
             decimals = 2,
             unit = "kg",
             onZero = { viewModel.clearForce() },
@@ -275,7 +307,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
         StepCard(
             title = "保持时间",
             subtitle = "步进 ${AppConfig.HOLD_STEP_SEC} 秒 / 次",
-            value = state.process.holdSec,
+            value = process.holdSec,
             decimals = 1,
             unit = "秒",
             onZero = { viewModel.clearHold() },
@@ -294,7 +326,7 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { viewModel.startTest() },
-                        enabled = !state.motionBusy,
+                        enabled = !motionBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.width(170.dp).height(118.dp),
@@ -482,7 +514,16 @@ private fun SquareButton(label: String, onClick: () -> Unit) {
 /* ------------------------------ 中栏 ------------------------------ */
 
 @Composable
-private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Modifier = Modifier) {
+private fun MiddleColumn(
+    process: ProcessSettings,
+    snapshot: DeviceSnapshot,
+    test: TestRun,
+    connection: ConnStatus,
+    motionBusy: Boolean,
+    lastMotionNote: String,
+    viewModel: CommViewModel,
+    modifier: Modifier = Modifier,
+) {
     var stepMenu by remember { mutableStateOf(false) }
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // 电机调试卡（与网页版一致：白底卡片内放步长 + 上升/下降）
@@ -499,7 +540,7 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
                             modifier = Modifier.fillMaxWidth().height(36.dp),
                             shape = RoundedCornerShape(8.dp),
                         ) {
-                            Text("%.2f mm".format(state.process.stepMm), fontSize = 13.sp)
+                            Text("%.2f mm".format(process.stepMm), fontSize = 13.sp)
                         }
                         DropdownMenu(expanded = stepMenu, onDismissRequest = { stepMenu = false }) {
                             AppConfig.STEP_OPTIONS_MM.forEach { option ->
@@ -522,8 +563,8 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
             }
         }
 
-        BigValueCard("测力值", "%.3f".format(state.snapshot.weightKg ?: 0.0), "kg", Modifier.weight(1f))
-        BigValueCard("电阻值", "%.1f".format(state.snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω", Modifier.weight(1f))
+        BigValueCard("测力值", "%.3f".format(snapshot.weightKg ?: 0.0), "kg", Modifier.weight(1f))
+        BigValueCard("电阻值", "%.1f".format(snapshot.resistanceOhm ?: 0.0).padStart(5, '0'), "Ω", Modifier.weight(1f))
 
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -534,10 +575,10 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
                 Text("运行状态", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(state)
+                    StatusPill(motionBusy, lastMotionNote, test)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        statusMessage(state),
+                        statusMessage(test, motionBusy, lastMotionNote, connection, snapshot),
                         fontSize = 12.sp,
                         color = TextMuted,
                         modifier = Modifier.weight(1f),
@@ -551,14 +592,14 @@ private fun MiddleColumn(state: UiState, viewModel: CommViewModel, modifier: Mod
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "轴反馈 ${"%.2f".format(state.snapshot.positionMm ?: 0.0)} mm" +
-                        (state.snapshot.stepperStatus?.let { "　状态字 0x%04X".format(it) } ?: ""),
+                    "轴反馈 ${"%.2f".format(snapshot.positionMm ?: 0.0)} mm" +
+                        (snapshot.stepperStatus?.let { "　状态字 0x%04X".format(it) } ?: ""),
                     fontSize = 11.sp,
                     color = TextSecondary,
                 )
-                if (state.motionBusy) {
+                if (motionBusy) {
                     Spacer(Modifier.height(4.dp))
-                    Text(state.lastMotionNote, fontSize = 11.sp, color = BrandBlue)
+                    Text(lastMotionNote, fontSize = 11.sp, color = BrandBlue)
                 }
             }
         }
@@ -626,21 +667,21 @@ private fun BigValueCard(title: String, value: String, unit: String, modifier: M
 }
 
 @Composable
-private fun StatusPill(state: UiState) {
+private fun StatusPill(motionBusy: Boolean, lastMotionNote: String, test: TestRun) {
     val text = when {
-        state.motionBusy && state.lastMotionNote.contains("回零") -> "回零中"
-        state.motionBusy -> "运动中"
-        else -> state.test.phase.text
+        motionBusy && lastMotionNote.contains("回零") -> "回零中"
+        motionBusy -> "运动中"
+        else -> test.phase.text
     }
     val background = when {
-        state.test.phase == TestPhase.ERROR -> Color(0xFFFCEBEB)
-        state.test.phase == TestPhase.DONE -> Color(0xFFE8F6EE)
+        test.phase == TestPhase.ERROR -> Color(0xFFFCEBEB)
+        test.phase == TestPhase.DONE -> Color(0xFFE8F6EE)
         text == "待机" -> Color(0xFFEEF1F6)
         else -> BrandBlueSoft
     }
     val color = when {
-        state.test.phase == TestPhase.ERROR -> ErrorRed
-        state.test.phase == TestPhase.DONE -> SuccessGreen
+        test.phase == TestPhase.ERROR -> ErrorRed
+        test.phase == TestPhase.DONE -> SuccessGreen
         text == "待机" -> TextMuted
         else -> BrandBlue
     }
@@ -649,14 +690,20 @@ private fun StatusPill(state: UiState) {
     ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color) }
 }
 
-private fun statusMessage(state: UiState): String {
-    if (state.test.message.isNotBlank()) return state.test.message
-    if (state.motionBusy) return state.lastMotionNote
-    if (state.connection != ConnStatus.CONNECTED) return "连接设备后开始测试"
+private fun statusMessage(
+    test: TestRun,
+    motionBusy: Boolean,
+    lastMotionNote: String,
+    connection: ConnStatus,
+    snapshot: DeviceSnapshot,
+): String {
+    if (test.message.isNotBlank()) return test.message
+    if (motionBusy) return lastMotionNote
+    if (connection != ConnStatus.CONNECTED) return "连接设备后开始测试"
     val parts = listOfNotNull(
-        state.snapshot.positionMm?.let { "轴反馈 %.2f mm".format(it) },
-        state.snapshot.weightKg?.let { "测力 %.3f kg".format(it) },
-        state.snapshot.resistanceOhm?.let { "电阻 %.1f Ω".format(it) },
+        snapshot.positionMm?.let { "轴反馈 %.2f mm".format(it) },
+        snapshot.weightKg?.let { "测力 %.3f kg".format(it) },
+        snapshot.resistanceOhm?.let { "电阻 %.1f Ω".format(it) },
     )
     return parts.joinToString("　").ifBlank { "已连接，等待开始测试。" }
 }
@@ -664,7 +711,7 @@ private fun statusMessage(state: UiState): String {
 /* ------------------------------ 右栏 ------------------------------ */
 
 @Composable
-private fun RightColumn(state: UiState, onBrowse: () -> Unit) {
+private fun RightColumn(records: List<TestRecord>, onBrowse: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
@@ -676,7 +723,7 @@ private fun RightColumn(state: UiState, onBrowse: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             RecordHeader()
             LazyColumn(Modifier.weight(1f)) {
-                items(state.records) { record -> RecordRow(record) }
+                items(records) { record -> RecordRow(record) }
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {

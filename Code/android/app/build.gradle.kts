@@ -13,8 +13,8 @@ android {
         applicationId = "com.duelspot.stepper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 49
-        versionName = "0.5.29"
+        versionCode = 50
+        versionName = "0.5.30"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -49,6 +49,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-process"))
     implementation(project(":driver-cl257r"))
     implementation(project(":driver-resistance"))
     implementation(project(":driver-y201"))

@@ -1,5 +1,7 @@
 ﻿package com.duelspot.stepper.app
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 出厂固定参数与工艺假设值（对应 Web 版 config 目录）。
  *
@@ -68,7 +70,7 @@ object AppConfig {
 
     const val MOVE_TIMEOUT_MS = 15_000L
     const val HOMING_TIMEOUT_MS = 20_000L
-    const val POLL_INTERVAL_MS = 300L
+    const val POLL_INTERVAL_MS = 500L
 
     const val FORCE_TOLERANCE_KG = 0.05
     const val RESISTANCE_MIN_OHM = 10.0
@@ -157,6 +159,7 @@ data class DeviceSnapshot(
     val positionMm: Double? = null,
 )
 
+@Immutable
 data class UiState(
     val connection: ConnStatus = ConnStatus.DISCONNECTED,
     val connText: String = "未连接",

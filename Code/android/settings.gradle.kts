@@ -1,4 +1,4 @@
-pluginManagement {
+﻿pluginManagement {
     repositories {
         google()
         mavenCentral()
@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "DuelSpotStepper"
 include(":app")
 include(":core-modbus")
+include(":core-process")
 include(":driver-cl257r")
 include(":driver-resistance")
 include(":driver-y201")
