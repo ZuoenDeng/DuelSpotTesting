@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app.ui
+﻿package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +34,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -74,6 +84,7 @@ import kotlinx.coroutines.launch
 fun MainScreen(viewModel: CommViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDrawer by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
@@ -92,7 +103,12 @@ fun MainScreen(viewModel: CommViewModel) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(PageBackground)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(PageBackground)
+            .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
+    ) {
         // 1024×600 设计画布：按屏幕 dp 尺寸等比缩放，保证平板/不同密度下布局一致
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val scale = minOf(maxWidth.value / 1024f, maxHeight.value / 600f)
@@ -231,11 +247,12 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton("归零") { viewModel.clearTravel() }
                     RepeatSmallButton("减") { viewModel.adjustTravel(-AppConfig.TRAVEL_ADJUST_MM) }
-                    ValueBox(
-                        text = "%.2f".format(state.process.travelMm),
+                    EditableValueBox(
+                        value = state.process.travelMm,
+                        decimals = 2,
                         unit = "mm",
                         modifier = Modifier.weight(1f),
-                    )
+                    ) { viewModel.setTravelMm(it) }
                     RepeatSmallButton("加") { viewModel.adjustTravel(AppConfig.TRAVEL_ADJUST_MM) }
                 }
             }
@@ -244,21 +261,25 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
         StepCard(
             title = "受力设置",
             subtitle = "按「加 / 减」调整受力值",
-            value = "%.2f".format(state.process.forceKg),
+            value = state.process.forceKg,
+            decimals = 2,
             unit = "kg",
             onZero = { viewModel.clearForce() },
             onUp = { viewModel.adjustForce(AppConfig.FORCE_STEP_KG) },
             onDown = { viewModel.adjustForce(-AppConfig.FORCE_STEP_KG) },
+            onSet = { viewModel.setForceKg(it) },
         )
 
         StepCard(
             title = "保持时间",
             subtitle = "步进 ${AppConfig.HOLD_STEP_SEC} 秒 / 次",
-            value = "%.1f".format(state.process.holdSec),
+            value = state.process.holdSec,
+            decimals = 1,
             unit = "秒",
             onZero = { viewModel.clearHold() },
             onUp = { viewModel.adjustHold(AppConfig.HOLD_STEP_SEC) },
             onDown = { viewModel.adjustHold(-AppConfig.HOLD_STEP_SEC) },
+            onSet = { viewModel.setHoldSec(it) },
         )
 
         Card(
@@ -304,11 +325,13 @@ private fun LeftColumn(state: UiState, viewModel: CommViewModel, onBrowse: () ->
 private fun StepCard(
     title: String,
     subtitle: String,
-    value: String,
+    value: Double,
+    decimals: Int,
     unit: String,
     onZero: () -> Unit,
     onUp: () -> Unit,
     onDown: () -> Unit,
+    onSet: (Double) -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -319,11 +342,81 @@ private fun StepCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallButton("归零", onZero)
                 RepeatSmallButton("减", onDown)
-                ValueBox(text = value, unit = unit, modifier = Modifier.weight(1f))
+                EditableValueBox(
+                    value = value,
+                    decimals = decimals,
+                    unit = unit,
+                    modifier = Modifier.weight(1f),
+                    onCommit = onSet,
+                )
                 RepeatSmallButton("加", onUp)
             }
         }
     }
+}
+
+/** 可键盘输入的数值框：只允许数字与小数点，回车或失焦提交 */
+@Composable
+private fun EditableValueBox(
+    value: Double,
+    decimals: Int,
+    unit: String,
+    modifier: Modifier = Modifier,
+    onCommit: (Double) -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val formatted = "%.${decimals}f".format(value)
+    var focused by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(formatted) }
+    LaunchedEffect(value, focused) {
+        if (!focused) text = formatted
+    }
+
+    fun commit() {
+        val parsed = text.toDoubleOrNull()
+        if (parsed != null) onCommit(parsed)
+        text = if (parsed != null) "%.${decimals}f".format(parsed) else formatted
+    }
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { input ->
+            val filtered = input.filter { it.isDigit() || it == '.' }
+            if (filtered.count { it == '.' } <= 1) {
+                text = filtered
+                // 边输入边提交，避免点「开始测试」时来不及回车
+                filtered.toDoubleOrNull()?.let { onCommit(it) }
+            }
+        },
+        modifier = modifier
+            .height(58.dp)
+            .onFocusChanged {
+                val nowFocused = it.isFocused
+                if (focused && !nowFocused) commit()
+                focused = nowFocused
+            },
+        singleLine = true,
+        textStyle = TextStyle(
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            textAlign = TextAlign.Center,
+            fontFamily = FontFamily.Monospace,
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            commit()
+            focusManager.clearFocus()
+        }),
+        trailingIcon = { Text(unit, fontSize = 12.sp, color = TextSecondary) },
+        shape = RoundedCornerShape(10.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = FieldBackground,
+            unfocusedContainerColor = FieldBackground,
+            focusedBorderColor = BrandBlue,
+            unfocusedBorderColor = BorderColor,
+        ),
+    )
 }
 
 /** 小号方形按钮：宽度固定，避免把数值框挤窄 */

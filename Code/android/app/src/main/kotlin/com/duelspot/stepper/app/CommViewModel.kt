@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -593,6 +593,24 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         adjustTravelTo(Math.round(next * 100.0) / 100.0)
     }
 
+    /** 键盘直接设定行程（0~30 mm，2 位小数） */
+    fun setTravelMm(value: Double) {
+        adjustTravelTo(Math.round(value.coerceIn(0.0, AppConfig.MAX_TRAVEL_MM) * 100.0) / 100.0)
+    }
+
+    /** 键盘直接设定受力（0~50 kg，2 位小数） */
+    fun setForceKg(value: Double) {
+        val forceKg = Math.round(value.coerceIn(0.0, 50.0) * 100.0) / 100.0
+        _state.update { it.copy(process = it.process.copy(forceKg = forceKg)) }
+        recordsStore.saveProcess(_state.value.process)
+    }
+
+    /** 键盘直接设定保持时间（0~99.9 s，1 位小数） */
+    fun setHoldSec(value: Double) {
+        val holdSec = Math.round(value.coerceIn(0.0, 99.9) * 10.0) / 10.0
+        _state.update { it.copy(process = it.process.copy(holdSec = holdSec)) }
+        recordsStore.saveProcess(_state.value.process)
+    }
     /** 归零：只清零行程设定值，不驱动电机 */
     fun clearTravel() = adjustTravelTo(0.0)
 
