@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -381,7 +381,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         val w = weight ?: return
         if (_state.value.devices[DeviceKey.WEIGHT]?.state == DeviceState.IGNORED) return
         try {
+            val wasOffline = _state.value.devices[DeviceKey.WEIGHT]?.state == DeviceState.OFFLINE
             val reading = w.readWeight(timeoutMs = 400, retries = 1)
+            if (wasOffline) appendLog("INFO", "", "重量变送器已恢复在线")
             failures[DeviceKey.WEIGHT] = 0
             setDevice(DeviceKey.WEIGHT, DeviceState.ONLINE, reading.text, "")
             _state.update {
@@ -396,7 +398,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         val r = resistance ?: return
         if (_state.value.devices[DeviceKey.RESISTANCE]?.state == DeviceState.IGNORED) return
         try {
-            val snapshot = r.readChannels(timeoutMs = 400, retries = 1)
+            val wasOffline = _state.value.devices[DeviceKey.RESISTANCE]?.state == DeviceState.OFFLINE
+            val snapshot = r.readChannels(timeoutMs = 600, retries = 2)
+            if (wasOffline) appendLog("INFO", "", "电阻模块已恢复在线")
             failures[DeviceKey.RESISTANCE] = 0
             setDevice(DeviceKey.RESISTANCE, DeviceState.ONLINE, snapshot.summary, "")
             _state.update {
