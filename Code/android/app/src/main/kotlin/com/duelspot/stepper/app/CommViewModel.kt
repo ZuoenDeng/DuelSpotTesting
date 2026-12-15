@@ -990,6 +990,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         val creepExpectedEnd = creepStart + creepExpectedMs + 200
                         val creepDeadline = creepStart + creepExpectedMs + 1500
                         while (System.currentTimeMillis() < creepDeadline) {
+                            // 慢速段压力采样周期：固定约 300 ms（测力读耗时计入周期）
+                            val sampleStart = System.currentTimeMillis()
                             pollWeight()
                             val force = _state.value.snapshot.weightKg ?: 0.0
                             when (cycle.creep(force)) {
@@ -1011,7 +1013,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                                 if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
                                 if (word == null || ((word shr 2) and 1) == 0) break
                             }
-                            delay(AppConfig.CREEP_POLL_MS)
+                            val sampleElapsed = System.currentTimeMillis() - sampleStart
+                            delay((AppConfig.CREEP_POLL_MS - sampleElapsed).coerceAtLeast(0))
                         }
                         waitForMotionStop(safetyLimitKg)
                     }
