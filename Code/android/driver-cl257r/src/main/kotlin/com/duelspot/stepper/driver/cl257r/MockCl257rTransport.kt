@@ -164,7 +164,6 @@ class MockCl257rTransport(
 
     val device = MockCl257rDevice(initialSlaveId)
     private var dataCallback: ((ByteArray) -> Unit)? = null
-    private var errorCallback: ((Throwable) -> Unit)? = null
 
     override var isOpen: Boolean = false
         private set
@@ -173,10 +172,6 @@ class MockCl257rTransport(
 
     override fun setDataCallback(callback: (ByteArray) -> Unit) {
         dataCallback = callback
-    }
-
-    override fun setErrorCallback(callback: (Throwable) -> Unit) {
-        errorCallback = callback
     }
 
     override suspend fun open(config: SerialConfig) {
@@ -191,7 +186,6 @@ class MockCl257rTransport(
         if (!isOpen) throw TransportException("模拟串口未打开")
         val response = device.handleRequest(bytes)
         if (response == null) {
-            errorCallback?.let { /* 无应答：交给主站超时处理 */ }
             return
         }
         delay(latencyMs)

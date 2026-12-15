@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app.ui
+package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -187,7 +187,6 @@ fun MainScreen(viewModel: CommViewModel) {
                 dismissButton = {
                     Row {
                         TextButton(onClick = { viewModel.ignoreOfflineDevices() }) { Text("仅使用在线设备") }
-                        TextButton(onClick = { showDrawer = true; viewModel.dismissOfflineAlert() }) { Text("查看日志") }
                     }
                 },
             )

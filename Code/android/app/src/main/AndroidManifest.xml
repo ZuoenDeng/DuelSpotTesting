@@ -21,9 +21,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <activity android:name=".SerialToolActivity" android:exported="false" />
-        <activity android:name=".RemoteDebugActivity" android:exported="false" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"

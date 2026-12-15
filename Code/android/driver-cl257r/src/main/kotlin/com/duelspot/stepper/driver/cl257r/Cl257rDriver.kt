@@ -91,7 +91,7 @@ class Cl257rDriver(
     var slaveId: Int = 1,
     var wordOrder: WordOrder = WordOrder.LOW_FIRST,
     var pulsesPerRev: Int = 1000,
-    var leadMm: Double = 4.0,
+    var leadMm: Double = 5.0,
 ) {
 
     suspend fun readRegisters(

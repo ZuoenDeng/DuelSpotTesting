@@ -1,7 +1,7 @@
-﻿# Android 工程（Kotlin + Compose）
+# Android 工程（Kotlin + Compose）
 
 最终交付形态：双点毛细管压接及电阻检测工装的安卓平板 App。
-当前实现 **第 1 步：RS485 连接 CL257R-ABZ 步进驱动器**（连接、自检、监控、日志、读参数、站号扫描）。
+当前实现：RS485 三设备连接（步进驱动器 / 电阻模块 / 重量变送器）、两段压接测试流程与记录导出。
 
 > **已实际编译通过（2026-12-13）**：`app-debug.apk` 9.3 MB（v0.2.1），debug 签名，
 > ABI：arm64-v8a / armeabi-v7a / x86_64；`minSdk 24`、`targetSdk 34`，可直接装到 Android 11 平板。
@@ -11,12 +11,13 @@
 
 ```
 android/
-├── core-modbus/        纯 Kotlin/JVM：CRC16、RTU 帧、ModbusMaster（超时/重试/统计/回显）
+├── core-process/       纯 Kotlin/JVM：压接规则/状态机与运动仲裁（含单元测试）
+├── core-modbus/        纯 Kotlin/JVM：CRC16、RTU 帧、ModbusMaster（超时/重试/回显）
 ├── driver-cl257r/      纯 Kotlin/JVM：步进驱动器（寄存器表、状态字/控制字、参数、扫描、模拟从站）
 ├── driver-resistance/  纯 Kotlin/JVM：电阻采集模块（单路/8 路型号、通道解码、模拟设备）
 ├── driver-y201/        纯 Kotlin/JVM：重量变送器（毛重/量程/分度/置零、模拟设备）
 ├── transport-serial/   Android 库：/dev/ttyS* 原生串口（termios + select，JNI）
-└── app/                Compose 界面：主工装界面 + 通信抽屉（连接/监控/日志/参数）
+└── app/                Compose 界面：主工装界面 + 通信抽屉（串口/标定/设备状态）
 ```
 
 依赖方向：`app → driver-cl257r → core-modbus`、`app → driver-resistance → core-modbus`、`app → driver-y201 → core-modbus`、`app → transport-serial → core-modbus`。
@@ -89,8 +90,8 @@ adb install -r dist/DuelSpotStepper-debug.apk
 
 - 主界面按 `Doc/工装平板UI原型 1024×600 (5).html` 与参考图实现：顶部标题 + RS-485 状态 + 流水号 + 时钟；
   左栏行程/受力/保持时间/操作，中栏电机调节与测力/电阻/运行状态，右栏测试数据记录。
-- 右上角 RS-485 状态胶囊点击打开通信抽屉（连接 / 监控 / 日志 / 参数），与 Web 版通信部分功能一致。
-- **已与 Web 版功能对齐（v0.2.0）**：三从机状态与失联弹窗（重连/忽略/日志）、运动控制（归零/短按一步/长按连续/停止）、
+- 右上角 RS-485 状态胶囊点击打开通信抽屉（串口连接 / 每圈指令数标定 / 从机状态）。
+- 三从机状态与失联弹窗（重连/忽略）、运动控制（归零/短按一步/长按连续/停止）、
   测试流程（压接→保压→判定→复位→记录）、记录持久化与 CSV 导出（导出到应用外部目录，Snackbar 显示路径）。
 - 交互差异：平板无 ESC 键，电机调节增加「停止」按钮（安全考虑）；长按 350 ms 进入连续运动，松开停止。
 
@@ -102,4 +103,3 @@ adb install -r dist/DuelSpotStepper-debug.apk
 4. 记录持久化（Room/SQLite）、CSV/U 盘导出。
 5. 界面像素级对齐原型，横屏锁定与断线重连策略。
 6. release 构建（签名 + 体积优化，2 GB 机器建议开启 R8）。
-

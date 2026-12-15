@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.transport.serial
+package com.duelspot.stepper.transport.serial
 
 import com.duelspot.stepper.core.modbus.SerialConfig
 import com.duelspot.stepper.core.modbus.SerialTransport
@@ -32,7 +32,6 @@ class TtySerialTransport(
     private var scope: CoroutineScope? = null
     private var readJob: Job? = null
     private var dataCallback: ((ByteArray) -> Unit)? = null
-    private var errorCallback: ((Throwable) -> Unit)? = null
 
     override var isOpen: Boolean = false
         private set
@@ -42,10 +41,6 @@ class TtySerialTransport(
 
     override fun setDataCallback(callback: (ByteArray) -> Unit) {
         dataCallback = callback
-    }
-
-    override fun setErrorCallback(callback: (Throwable) -> Unit) {
-        errorCallback = callback
     }
 
     override suspend fun open(config: SerialConfig) = withContext(Dispatchers.IO) {
@@ -101,14 +96,12 @@ class TtySerialTransport(
                 val count = try {
                     NativeSerialPort.read(descriptor, buffer, READ_TIMEOUT_MS)
                 } catch (error: Throwable) {
-                    if (isActive) errorCallback?.invoke(TransportException("串口读取异常：${error.message}", error))
                     break
                 }
                 when {
                     count > 0 -> dataCallback?.invoke(buffer.copyOf(count))
                     count == 0 -> Unit // 超时无数据，继续轮询
                     else -> {
-                        if (isActive) errorCallback?.invoke(TransportException("串口读取失败：$nodePath"))
                         break
                     }
                 }

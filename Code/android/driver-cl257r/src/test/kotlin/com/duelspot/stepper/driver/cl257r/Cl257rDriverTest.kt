@@ -70,7 +70,7 @@ class Cl257rDriverTest {
         assertEquals(48.0, monitor.busVoltage)
         assertEquals(0x0011, monitor.status.raw)
         assertEquals(2500, monitor.feedbackPosition)
-        assertEquals(10.0, monitor.positionMm) // 2500/1000*4
+        assertEquals(12.5, monitor.positionMm) // 2500/1000*5
     }
 
     @Test

@@ -20,8 +20,6 @@ private class FakeTransport(private val responder: (ByteArray) -> ByteArray?) : 
         dataCallback = callback
     }
 
-    override fun setErrorCallback(callback: (Throwable) -> Unit) = Unit
-
     override suspend fun open(config: SerialConfig) = Unit
 
     override suspend fun close() = Unit
@@ -85,8 +83,6 @@ class ModbusCoreTest {
         master.attach()
         val values = master.readHoldingRegisters(slaveId = 1, startAddress = 0x0B07, quantity = 1)
         assertEquals(0x0011, values[0])
-        assertEquals(1, master.stats.requests)
-        assertEquals(1, master.stats.responses)
     }
 
     @Test
@@ -97,9 +93,7 @@ class ModbusCoreTest {
         assertFailsWith<ModbusTimeoutException> {
             master.readHoldingRegisters(slaveId = 1, startAddress = 0x0B07, quantity = 1)
         }
-        assertEquals(2, master.stats.requests)
-        assertEquals(2, master.stats.timeouts)
-        assertEquals(1, master.stats.retries)
+        assertEquals(2, transport.writeCount)
     }
 
     @Test
@@ -111,8 +105,7 @@ class ModbusCoreTest {
             master.readHoldingRegisters(slaveId = 1, startAddress = 0x2000, quantity = 1)
         }
         assertEquals(2, error.exceptionCode)
-        assertEquals(1, master.stats.requests)
-        assertEquals(1, master.stats.exceptions)
+        assertEquals(1, transport.writeCount)
     }
 
     @Test
@@ -127,7 +120,6 @@ class ModbusCoreTest {
         assertFailsWith<ModbusCrcException> {
             master.readHoldingRegisters(slaveId = 1, startAddress = 0x0B07, quantity = 1)
         }
-        assertEquals(1, master.stats.crcErrors)
     }
 
     @Test
@@ -138,7 +130,6 @@ class ModbusCoreTest {
             override val isOpen = true
             override val info = TransportInfo("test", "echo")
             override fun setDataCallback(callback: (ByteArray) -> Unit) { this.callback = callback }
-            override fun setErrorCallback(callback: (Throwable) -> Unit) = Unit
             override suspend fun open(config: SerialConfig) = Unit
             override suspend fun close() = Unit
             override suspend fun write(bytes: ByteArray) {

@@ -1,4 +1,4 @@
-﻿# 双点毛细管压接及电阻检测工装 — 上位机
+# 双点毛细管压接及电阻检测工装 — 上位机
 
 安卓平板工装软件。当前实施 **第 1 步：通过 RS485（Modbus RTU）连接 CL257R-ABZ 步进驱动器**，
 并先以 **Web 版** 在 PC 上逐个验证功能；最终交付形态是带 UI 的 Android App。
@@ -231,5 +231,4 @@ python watch_resistance.py --port COM4 --slave 2        # 电阻模块实时监�
 - 分发地址：`http://16.179.188.205:7001/version.json`（VPS `~/duelspot/update`，python3 http.server 7001）
 - 升级流程：APK 内「检查更新」→ 拉取 version.json → 比对 versionCode → 下载 APK（校验 sha256）→ 调起系统安装器（需允许安装未知来源）
 - 发布新版本：`Code/tools/update-server/deploy.ps1 -Apk <apk> -VersionCode <n> -VersionName <x.y.z> -Notes "说明"`
-- 注意：VPS 安全组只放通 7001；该端口当前由升级文件服务占用，若需远程调试中继，请把 relay.py 换到其他已放通端口或临时停掉升级服务。
-
+- 注意：VPS 安全组只放通 7001；该端口当前由升级文件服务（HTTP）占用。

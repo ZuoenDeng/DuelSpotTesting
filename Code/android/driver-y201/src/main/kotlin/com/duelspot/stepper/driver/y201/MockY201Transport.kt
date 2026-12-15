@@ -100,8 +100,6 @@ class MockY201Transport(
         dataCallback = callback
     }
 
-    override fun setErrorCallback(callback: (Throwable) -> Unit) = Unit
-
     override suspend fun open(config: SerialConfig) {
         isOpen = true
     }

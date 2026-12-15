@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import androidx.compose.runtime.Immutable
 
@@ -24,7 +24,8 @@ object AppConfig {
     const val WEIGHT_SIGN = -1.0
 
     // ---- 工艺/机械（假设值，待现场确认）----
-    const val LEAD_MM = 4.0
+    /** 丝杆导程固定 5 mm（不再提供界面设置） */
+    const val LEAD_MM = 5.0
     const val PULSES_PER_REV = 1000
     const val MAX_TRAVEL_MM = 30.0
     const val SAFE_MARGIN_MM = 2.0
@@ -60,7 +61,7 @@ object AppConfig {
 
     /** 压接过程中测力轮询间隔（ms） */
     const val FORCE_POLL_MS = 150L
-    /** 慢速压接阶段测力轮询延时；加读取耗时后约 200 ms 一次 */
+    /** 慢速压接阶段测力采样周期（ms） */
     const val CREEP_POLL_MS = 300L
     /** 回升（复位）速度 mm/s：不做慢速回升 */
     const val RETURN_SPEED_MM_PER_SEC = 10.0
@@ -144,13 +145,6 @@ data class TestRecord(
     val pass: Boolean,
 )
 
-data class LogEntry(
-    val time: String,
-    val direction: String, // TX / RX / INFO / ERR
-    val hex: String,
-    val note: String,
-)
-
 data class DeviceSnapshot(
     val weightKg: Double? = null,
     val weightRaw: Int? = null,
@@ -166,9 +160,7 @@ data class UiState(
     val error: String? = null,
     val serialConfig: SerialConfigView = SerialConfigView(),
     val devices: Map<DeviceKey, DeviceStatus> = DeviceKey.entries.associateWith { DeviceStatus(it) },
-    val monitor: MonitorSnapshotView? = null,
     val snapshot: DeviceSnapshot = DeviceSnapshot(),
-    val stats: StatsView = StatsView(),
     val process: ProcessSettings = ProcessSettings(),
     val test: TestRun = TestRun(),
     val records: List<TestRecord> = emptyList(),
@@ -184,32 +176,9 @@ data class UiState(
 data class CalibrationView(
     /** 每圈指令数（细分） */
     val pulsesPerRev: Int = 1000,
-    /** 丝杆导程（mm） */
-    val leadMm: Double = 4.0,
 )
 
 data class SerialConfigView(
     val portPath: String = "",
     val portOptions: List<String> = emptyList(),
-)
-
-data class StatsView(
-    val requests: Int = 0,
-    val responses: Int = 0,
-    val timeouts: Int = 0,
-    val crcErrors: Int = 0,
-    val lastRttMs: Double? = null,
-) {
-    val rateText: String
-        get() = if (requests == 0) "—" else "%.1f%%".format(responses * 100.0 / requests)
-}
-
-data class MonitorSnapshotView(
-    val statusWord: Int,
-    val statusText: String,
-    val givenPosition: Int,
-    val feedbackPosition: Int,
-    val positionMm: Double,
-    val busVoltage: Double,
-    val errorCode: Int,
 )

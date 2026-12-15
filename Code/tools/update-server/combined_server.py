@@ -1,31 +1,13 @@
-"""7001 端口合体服务：升级分发（HTTP） + 远程调试中继（relay）。
-
-按连接首包分流：
-- 首包以 "HELLO " 开头 → 中继（平板 RemoteChannel 协议）
-- 其它（GET/HEAD/POST ...） → HTTP：静态文件（version.json / APK / screenshots）+ POST /upload
-
-控制口：127.0.0.1:7002（与 relay.py 一致，一行命令，回包以 #END 结尾）。
-"""
+"""7001 端口 HTTP 服务：升级分发、截图上传/读取。"""
 import os
 import re
-import socket
 import socketserver
-import threading
 import time
-import queue
 import urllib.parse
 
 ROOT = "/home/zuoendeng/duelspot/update"
 SHOTS = os.path.join(ROOT, "screenshots")
 os.makedirs(SHOTS, exist_ok=True)
-TOKEN = "duelspot2026"
-CTL_PORT = 7002
-TIMEOUT = 20.0
-
-tablet_sock = None
-tablet_lock = threading.Lock()
-tablet_lines = queue.Queue()
-
 MIME = {
     ".json": "application/json; charset=utf-8",
     ".apk": "application/vnd.android.package-archive",
@@ -37,49 +19,7 @@ MIME = {
 
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
-        sock = self.request
-        try:
-            head = sock.recv(16, socket.MSG_PEEK)
-        except OSError:
-            return
-        if not head:
-            return
-        if head.startswith(b"HELLO"):
-            self.relay(sock)
-        else:
-            self.http(sock)
-
-    # ---------------------------- relay ----------------------------
-    def relay(self, sock):
-        global tablet_sock
-        sock.settimeout(None)
-        f = sock.makefile("rb")
-        hello = f.readline().decode(errors="replace").strip()
-        parts = hello.split()
-        if len(parts) < 2 or parts[0] != "HELLO" or parts[1] != TOKEN:
-            sock.sendall(b"ERR bad hello\n")
-            sock.close()
-            return
-        with tablet_lock:
-            tablet_sock = sock
-        print("[relay] tablet connected", flush=True)
-        try:
-            while True:
-                line = f.readline()
-                if not line:
-                    break
-                tablet_lines.put(line.decode(errors="replace").rstrip("\r\n"))
-        except Exception as error:  # noqa: BLE001
-            print("[relay] read error:", error, flush=True)
-        finally:
-            with tablet_lock:
-                if tablet_sock is sock:
-                    tablet_sock = None
-            print("[relay] tablet disconnected", flush=True)
-            try:
-                sock.close()
-            except OSError:
-                pass
+        self.http(self.request)
 
     # ---------------------------- HTTP ----------------------------
     def http(self, sock):
@@ -189,38 +129,6 @@ class Handler(socketserver.BaseRequestHandler):
             pass
 
 
-class ControlHandler(socketserver.StreamRequestHandler):
-    def handle(self):
-        line = self.rfile.readline()
-        if not line:
-            return
-        command = line.decode(errors="replace").strip()
-        with tablet_lock:
-            sock = tablet_sock
-        if sock is None:
-            self.wfile.write("ERR 平板未连接\n#END\n".encode())
-            return
-        try:
-            sock.sendall((command + "\n").encode())
-        except OSError as error:
-            self.wfile.write(f"ERR 发送失败：{error}\n#END\n".encode())
-            return
-        deadline = time.time() + TIMEOUT
-        while True:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                self.wfile.write("ERR 超时\n#END\n".encode())
-                return
-            try:
-                item = tablet_lines.get(timeout=min(remaining, 1.0))
-            except queue.Empty:
-                continue
-            self.wfile.write((item + "\n").encode())
-            self.wfile.flush()
-            if item.strip() == "#END":
-                return
-
-
 class ThreadedTCPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -228,9 +136,7 @@ class ThreadedTCPServer(socketserver.ThreadingTCPServer):
 
 def main():
     http_server = ThreadedTCPServer(("0.0.0.0", 7001), Handler)
-    ctl_server = ThreadedTCPServer(("127.0.0.1", CTL_PORT), ControlHandler)
-    threading.Thread(target=ctl_server.serve_forever, daemon=True).start()
-    print("[server] 7001 = HTTP + relay, control 7002", flush=True)
+    print("[server] 7001 = HTTP", flush=True)
     http_server.serve_forever()
 
 

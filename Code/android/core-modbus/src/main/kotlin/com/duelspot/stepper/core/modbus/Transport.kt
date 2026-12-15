@@ -47,8 +47,6 @@ interface SerialTransport {
 
     fun setDataCallback(callback: (ByteArray) -> Unit)
 
-    fun setErrorCallback(callback: (Throwable) -> Unit)
-
     suspend fun open(config: SerialConfig)
 
     suspend fun close()

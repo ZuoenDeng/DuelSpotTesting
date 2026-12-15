@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app.ui
+package com.duelspot.stepper.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,31 +15,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import android.content.Intent
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,13 +46,11 @@ import com.duelspot.stepper.app.DeviceState
 import com.duelspot.stepper.app.UiState
 
 /**
- * 通信抽屉：设备 / 监控 / 日志。
+ * 通信抽屉：串口连接、标定与从机状态。
  * 通信参数出厂固定（9600 8N1、站号 1/2/3），界面不提供修改入口。
  */
 @Composable
 fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
-
     Box(Modifier.fillMaxSize()) {
         // 遮罩
         Box(
@@ -87,25 +78,7 @@ fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
                 TextButton(onClick = onClose) { Text("关闭") }
             }
 
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                listOf("设备", "监控", "日志").forEachIndexed { index, label ->
-                    TextButton(
-                        onClick = { tab = index },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = if (tab == index) BrandBlue else TextMuted,
-                        ),
-                    ) {
-                        Text(label, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-            }
-            HorizontalDivider(color = BorderColor)
-
-            when (tab) {
-                0 -> DeviceTab(state, viewModel)
-                1 -> MonitorTab(state)
-                else -> LogTab(viewModel)
-            }
+            DeviceTab(state, viewModel)
         }
     }
 }
@@ -166,7 +139,6 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             var pulsesText by remember { mutableStateOf(state.calibration.pulsesPerRev.toString()) }
-            var leadText by remember { mutableStateOf("%.2f".format(state.calibration.leadMm)) }
             OutlinedTextField(
                 value = pulsesText,
                 onValueChange = { pulsesText = it.filter { c -> c.isDigit() } },
@@ -174,26 +146,11 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
                 singleLine = true,
                 modifier = Modifier.width(118.dp),
             )
-            OutlinedTextField(
-                value = leadText,
-                onValueChange = { leadText = it },
-                label = { Text("导程 mm", fontSize = 11.sp) },
-                singleLine = true,
-                modifier = Modifier.width(96.dp),
-            )
             OutlinedButton(onClick = {
-                viewModel.setCalibration(
-                    pulsesText.toIntOrNull() ?: 1000,
-                    leadText.toDoubleOrNull() ?: 4.0,
-                )
+                viewModel.setCalibration(pulsesText.toIntOrNull() ?: 1000)
             }) { Text("保存标定", fontSize = 12.sp) }
         }
-        Text("实测偏大/偏小就调「导程」：实际位移 ÷ 指令位移 × 当前导程", fontSize = 10.sp, color = TextMuted)
-        val context = LocalContext.current
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.SerialToolActivity::class.java)) }) { Text("串口收发测试（对测）") }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.RemoteDebugActivity::class.java)) }) { Text("远程调试通道（VPS）") }
+        Text("导程固定 5 mm；实测位移有偏差时只调整每圈指令数", fontSize = 10.sp, color = TextMuted)
         Spacer(Modifier.height(6.dp))
         Text(
             "状态：${state.connText}｜${AppConfig.BAUD_RATE} 8N1｜${AppConfig.FRAME_GAP_MS} ms 帧间隔",
@@ -262,105 +219,6 @@ private fun DeviceRow(state: UiState, viewModel: CommViewModel, key: DeviceKey) 
             onClick = { viewModel.toggleIgnore(key) },
             enabled = state.connection == ConnStatus.CONNECTED,
         ) { Text(if (status.state == DeviceState.IGNORED) "启用" else "忽略", fontSize = 11.sp) }
-    }
-}
-
-/* ------------------------------ 监控页 ------------------------------ */
-
-@Composable
-private fun MonitorTab(state: UiState) {
-    val monitor = state.monitor
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        SectionLabel("驱动状态字")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-                "到位" to (monitor?.statusText?.contains("到位") == true),
-                "回零完成" to (monitor?.statusText?.contains("回零完成") == true),
-                "电机运行" to (monitor?.statusText?.contains("电机运行") == true),
-                "故障" to (monitor?.statusText?.contains("故障") == true),
-                "使能" to (monitor?.statusText?.contains("使能") == true),
-            ).forEach { (label, on) ->
-                Text(
-                    label,
-                    fontSize = 11.sp,
-                    color = if (on) BrandBlue else TextMuted,
-                    modifier = Modifier
-                        .border(1.dp, if (on) BrandBlue else BorderColor, RoundedCornerShape(50))
-                        .background(if (on) BrandBlueSoft else Color.White, RoundedCornerShape(50))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("实时数据")
-        KvRow("状态字", monitor?.let { "0x%04X".format(it.statusWord) } ?: "—")
-        KvRow("给定位置", monitor?.givenPosition?.toString() ?: "—")
-        KvRow("反馈位置", monitor?.feedbackPosition?.toString() ?: "—")
-        KvRow("位置(mm)", monitor?.let { "%.3f".format(it.positionMm) } ?: "—")
-        KvRow("母线电压", monitor?.let { "%.1f V".format(it.busVoltage) } ?: "—")
-        KvRow("错误码", monitor?.errorCode?.toString() ?: "—")
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("重量 / 电阻")
-        KvRow("重量", state.snapshot.weightKg?.let { "%.3f kg".format(it) } ?: "—")
-        KvRow("电阻", state.snapshot.resistanceOhm?.let { "%.1f Ω".format(it) } ?: "—")
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("通信质量")
-        KvRow("请求 / 应答", "${state.stats.requests} / ${state.stats.responses}")
-        KvRow("成功率", state.stats.rateText)
-        KvRow("超时 / CRC", "${state.stats.timeouts} / ${state.stats.crcErrors}")
-        KvRow("最近往返", state.stats.lastRttMs?.let { "%.1f ms".format(it) } ?: "—")
-    }
-}
-
-@Composable
-private fun KvRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(label, fontSize = 12.sp, color = TextMuted, modifier = Modifier.width(110.dp))
-        Text(value, fontSize = 12.sp, color = TextPrimary, fontFamily = FontFamily.Monospace)
-    }
-}
-
-/* ------------------------------ 日志页 ------------------------------ */
-
-@Composable
-private fun LogTab(viewModel: CommViewModel) {
-    val logs by viewModel.logEntries.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("通信日志（显示最近 ${logs.size} 条）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { viewModel.uploadLog() }) { Text("上传日志") }
-            TextButton(onClick = { viewModel.clearLog() }) { Text("清空") }
-        }
-        HorizontalDivider(color = BorderColor)
-        LazyColumn(Modifier.weight(1f)) {
-            items(logs) { entry ->
-                val color = when (entry.direction) {
-                    "TX" -> BrandBlue
-                    "RX" -> SuccessGreen
-                    "ERR" -> ErrorRed
-                    else -> TextMuted
-                }
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(
-                        "${entry.time}  ${entry.direction}  ${entry.note}",
-                        fontSize = 10.sp,
-                        color = color,
-                    )
-                    if (entry.hex.isNotBlank()) {
-                        Text(
-                            entry.hex,
-                            fontSize = 10.sp,
-                            color = TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

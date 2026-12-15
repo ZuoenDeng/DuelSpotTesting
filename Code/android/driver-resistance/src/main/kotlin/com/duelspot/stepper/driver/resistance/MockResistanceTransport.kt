@@ -73,7 +73,6 @@ class MockResistanceTransport(
 ) : SerialTransport {
 
     private var dataCallback: ((ByteArray) -> Unit)? = null
-    private var errorCallback: ((Throwable) -> Unit)? = null
 
     override var isOpen: Boolean = false
         private set
@@ -82,10 +81,6 @@ class MockResistanceTransport(
 
     override fun setDataCallback(callback: (ByteArray) -> Unit) {
         dataCallback = callback
-    }
-
-    override fun setErrorCallback(callback: (Throwable) -> Unit) {
-        errorCallback = callback
     }
 
     override suspend fun open(config: SerialConfig) {
