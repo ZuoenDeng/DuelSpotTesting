@@ -160,6 +160,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(connection = ConnStatus.CONNECTED, connText = "通信在线", error = null)
             }
+            runCatching { weight?.readSettings() }.getOrNull()?.let { s ->
+                appendLog("INFO", "", "Y201 设置：分度码 ${s.divisionCode}（步进 ${s.divisionStep} kg），量程 ${s.sensorRange}，最大称量 ${s.maxCapacity}")
+            }
             pollOnce()
             startPolling()
             val offline = results.filter { !it.second }.map { it.first }
@@ -879,6 +882,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 pollWeight()
                 val baselineForce = _state.value.snapshot.weightKg ?: 0.0
                 val contactThreshold = baselineForce + AppConfig.CONTACT_DELTA_KG
+                appendLog("INFO", "", "测力基线 %.3f kg，接触判定阈值 %.3f kg".format(baselineForce, contactThreshold))
 
                 // 第一段：快速接近（约 2 s 梯形曲线）
                 withStepper {
@@ -1164,7 +1168,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         )
         synchronized(logRing) {
             logRing.addFirst(entry)
-            while (logRing.size > 400) logRing.removeLast()
+            while (logRing.size > 3000) logRing.removeLast()
         }
         _state.update { it.copy(log = logRing.toList()) }
     }
