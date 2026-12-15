@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -56,6 +56,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var pollJob: Job? = null
     private var logJob: Job? = null
     private var jogTimer: Job? = null
+    private var safetyJob: Job? = null
     private var testJob: Job? = null
 
     private var motionBusy = false
@@ -463,21 +464,71 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             try {
+                // 手动下降前先实时读一次测力：压力 ≥ 5 kg 时禁止继续下移
+                if (direction < 0 && refuseDownIfPressureHigh()) return@launch
                 requireStepper().startRelativeMove(
                     mmToCounts(step * direction),
                     speedRpmForStep(step),
                     AppConfig.ACCEL_MS,
                     AppConfig.DECEL_MS,
                 )
+                if (direction < 0) startDownSafetyWatch(isLongPress = false)
                 requireStepper().waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
                 pollOnce()
             } catch (e: Exception) {
                 appendLog("ERR", "", "点动失败：${CommErrors.describe(e)}")
             } finally {
+                if (direction < 0) stopDownSafetyWatch()
                 motionBusy = false
                 _state.update { it.copy(motionBusy = false) }
             }
         }
+    }
+
+    /** 手动下降前检查：压力 ≥ 5 kg 时拒绝下降，返回 true 表示已拒绝 */
+    private suspend fun refuseDownIfPressureHigh(): Boolean {
+        pollWeight()
+        val force = _state.value.snapshot.weightKg ?: 0.0
+        if (force < AppConfig.COLLISION_FORCE_KG) return false
+        val message = "压力 %.2f kg ≥ %.1f kg，禁止继续下降".format(force, AppConfig.COLLISION_FORCE_KG)
+        appendLog("ERR", "", "防撞保护：$message")
+        _state.update { it.copy(error = message) }
+        return true
+    }
+
+    /**
+     * 手动下降过程中的实时防撞保护：每 50ms 读一次测力，
+     * 压力 ≥ 5 kg 立即停止下降（保护工件/工装，防止撞机）。
+     */
+    private fun startDownSafetyWatch(isLongPress: Boolean) {
+        stopDownSafetyWatch()
+        safetyJob = viewModelScope.launch {
+            while (isActive) {
+                pollWeight()
+                val force = _state.value.snapshot.weightKg ?: 0.0
+                if (force >= AppConfig.COLLISION_FORCE_KG) {
+                    runCatching { requireStepper().stopMotion() }
+                    val message = "压力 %.2f kg ≥ %.1f kg，已停止下降".format(force, AppConfig.COLLISION_FORCE_KG)
+                    appendLog("ERR", "", "防撞保护：$message")
+                    _state.update { it.copy(error = message) }
+                    if (isLongPress) {
+                        // 长按流程：停止后解除运动状态，避免卡在“运动忙”
+                        jogActive = false
+                        jogTimer?.cancel()
+                        jogTimer = null
+                        motionBusy = false
+                        _state.update { it.copy(motionBusy = false, lastMotionNote = "") }
+                    }
+                    return@launch
+                }
+                delay(AppConfig.COLLISION_POLL_MS)
+            }
+        }
+    }
+
+    private fun stopDownSafetyWatch() {
+        safetyJob?.cancel()
+        safetyJob = null
     }
 
     /** 长按：一次下发到最大行程（速度 = 步长 mm/s），松开立即停止 */
@@ -494,6 +545,16 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             try {
+                // 手动下降前先实时读一次测力：压力 ≥ 5 kg 时禁止继续下移
+                if (direction < 0) {
+                    if (refuseDownIfPressureHigh()) {
+                        jogActive = false
+                        motionBusy = false
+                        _state.update { it.copy(motionBusy = false, lastMotionNote = "") }
+                        return@launch
+                    }
+                    startDownSafetyWatch(isLongPress = true)
+                }
                 val rpmExact = step * 60.0 / leadMm()
                 if (rpmExact < 1.0) {
                     // 目标速度低于 1 rpm：改为每秒走一个步长
@@ -523,6 +584,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: Exception) {
+                stopDownSafetyWatch()
                 jogActive = false
                 motionBusy = false
                 _state.update { it.copy(motionBusy = false) }
@@ -532,6 +594,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun jogStop() {
+        stopDownSafetyWatch()
         jogTimer?.cancel()
         jogTimer = null
         if (!jogActive) return
@@ -766,6 +829,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             var resistance: Double? = null
             var startCounts = 0
             var axisDown = false
+            var recordWritten = false
             try {
                 val profileSec = AppConfig.PRESS_PROFILE_MS / 1000.0
                 val rampMs = (AppConfig.PRESS_PROFILE_MS / 2).toInt()
@@ -822,7 +886,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     delay(AppConfig.FORCE_POLL_MS)
                 }
-                if (forceReached) {
+                // 受力未达标时也要等电机走完行程、停稳后再保压
+                if (forceReached || sawRunning) {
                     var waited = 0
                     while (waited < 2000) {
                         pollWeight()
@@ -922,6 +987,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     pass = pass,
                 )
                 val records = recordsStore.append(record)
+                recordWritten = true
                 _state.update {
                     it.copy(
                         records = records,
@@ -959,6 +1025,26 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val message = CommErrors.describe(e)
+                // 不论测试结果如何，都要把这次测试记录到右侧列表（中断按不合格记录）
+                if (!recordWritten) {
+                    val failPressure = _state.value.snapshot.weightKg ?: pressure
+                    val failResistance = _state.value.snapshot.resistanceOhm ?: resistance
+                    val record = TestRecord(
+                        seq = recordsStore.nextSeq(_state.value.records),
+                        time = recordsStore.nowText(),
+                        travelMm = process.travelMm,
+                        forceKg = process.forceKg,
+                        holdSec = process.holdSec,
+                        pressureKg = failPressure,
+                        resistanceOhm = failResistance ?: 0.0,
+                        pass = false,
+                    )
+                    val records = recordsStore.append(record)
+                    recordWritten = true
+                    _state.update { it.copy(records = records) }
+                    appendLog("ERR", "", "测试中断 #${record.seq} 已记录：压力 %.3f kg，电阻 %s".format(
+                        failPressure, failResistance?.let { "%.1f Ω".format(it) } ?: "-"))
+                }
                 _state.update { it.copy(test = TestRun(TestPhase.ERROR, "测试中断：$message")) }
                 appendLog("ERR", "", "测试中断：$message")
             } finally {

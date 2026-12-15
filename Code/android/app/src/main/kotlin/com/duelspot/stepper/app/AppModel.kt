@@ -29,6 +29,9 @@ object AppConfig {
 
     const val TRAVEL_STEP_MM = 0.1
     const val FORCE_STEP_KG = 0.01
+    /** 手动下降防撞保护：压力 ≥ 5 kg 时禁止继续下降 */
+    const val COLLISION_FORCE_KG = 5.0
+    const val COLLISION_POLL_MS = 50L
     const val HOLD_STEP_SEC = 0.1
 
     const val TRAVEL_SPEED_RPM = 60

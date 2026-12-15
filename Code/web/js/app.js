@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 组合根（Composition Root）。
  *
  * 设计要点（按现场要求）：
@@ -717,9 +717,32 @@ class AppController {
 
   async jog(direction) {
     if (!this.#ensureMotionReady()) return;
+    if (await this.#downBlockedByForce(direction)) return;
     const step = this.#stepMm();
     const mm = step * (direction > 0 ? 1 : -1);
-    await this.#moveRelative(mm, direction > 0 ? `上升 ${PROCESS_DEFAULTS.travelStepMm} mm` : `下降 ${PROCESS_DEFAULTS.travelStepMm} mm`);
+    if (direction < 0) {
+      this.#collisionStop = false;
+      this.#startSafetyWatch();
+    }
+    try {
+      await this.#moveRelative(mm, direction > 0 ? `上升 ${PROCESS_DEFAULTS.travelStepMm} mm` : `下降 ${PROCESS_DEFAULTS.travelStepMm} mm`);
+    } finally {
+      if (direction < 0) this.#stopSafetyWatch();
+    }
+  }
+
+  /** 手动下降前检查：压力 ≥ 5 kg 拒绝下降（防撞机） */
+  async #downBlockedByForce(direction) {
+    if (direction >= 0) return false;
+    const weight = await this.#weight?.readWeight({ timeoutMs: 300, retries: 0 }).catch(() => null);
+    const force = weight?.kg ?? this.#store.get().extras?.weight?.kg ?? 0;
+    if (force >= PROCESS_DEFAULTS.collisionForceKg) {
+      const message = `压力 ${Number(force).toFixed(2)} kg ≥ ${PROCESS_DEFAULTS.collisionForceKg} kg，禁止继续下降`;
+      this.#toast.show(message, { duration: 3000 });
+      this.#appendLog('err', null, message);
+      return true;
+    }
+    return false;
   }
 
   /** 长按连续运动：下发一段较长的相对定位，松开时 jogStop 发送停止 */
@@ -729,6 +752,7 @@ class AppController {
       this.#toast.show('步进驱动器不在线，无法运动');
       return;
     }
+    if (await this.#downBlockedByForce(direction)) return;
     this.#motionBusy = true;
     this.#jogActive = true;
     this.#collisionStop = false;
@@ -1119,10 +1143,12 @@ class AppController {
 
     this.#motionBusy = true;
     this.#collisionStop = false;
-    this.#startSafetyWatch();
+    // 自动测试不套用“手动下降 5 kg 防撞”阈值：按设定受力正常压接
     this.#setTest({ phase: 'moving', message: `压接中…（目标 ${travelMm.toFixed(2)} mm）`, pass: null, pressureKg: null, resistanceOhm: null });
     this.#appendLog('info', null, `开始测试：行程 ${travelMm.toFixed(2)} mm，受力 ${forceKg.toFixed(3)} kg，保持 ${holdSec.toFixed(1)} 秒`);
 
+    let startCounts = 0;
+    let recorded = false;
     try {
       const { leadMm } = this.#countsParams();
       const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
@@ -1135,7 +1161,7 @@ class AppController {
       const effectiveSec = (0.5 * rampMs + cruiseMs + 0.5 * fastDecelMs) / 1000;
 
       // 1) 压接：从当前位置向下走「行程」
-      const startCounts = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
+      startCounts = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
       const peakMmPerSec = travelMm / effectiveSec;
       const speedRpm = Math.max(1, Math.round((peakMmPerSec * 60) / lead));
       await this.#stepper.setPositioningParams(
@@ -1214,6 +1240,7 @@ class AppController {
         pass,
       };
       const records = appendRecord(record);
+      recorded = true;
       this.#store.patch({ records });
       this.#setTest({ phase: 'done', message: pass ? '测试完成：合格' : '测试完成：不合格' });
       this.#appendLog('info', null,
@@ -1224,10 +1251,33 @@ class AppController {
       this.#setTest({ phase: 'error', message: `测试中断：${message}` });
       this.#appendLog('err', null, `测试中断：${message}`);
       this.#toast.show(`测试中断：${message}`, { duration: 3600 });
-      // 中断后尽量回原点，避免停在工件上
+      // 不论结果如何，都把本次测试记录到右侧列表（中断按不合格记录）
+      if (!recorded) {
+        const failPressure = this.#store.get().extras?.weight?.kg ?? 0;
+        const failResistance = this.#store.get().extras?.resistance?.channels?.[0]?.ohms ?? 0;
+        const record = {
+          seq: nextSeq(this.#store.get().records),
+          time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          travelMm,
+          forceKg,
+          holdSec,
+          pressureKg: failPressure,
+          resistanceOhm: failResistance,
+          pass: false,
+        };
+        const records = appendRecord(record);
+        recorded = true;
+        this.#store.patch({ records });
+        this.#appendLog('err', null, `测试中断 #${record.seq} 已记录：压力 ${Number(failPressure).toFixed(3)} kg`);
+      }
+      // 中断后回升到起点，避免停在工件上
       try {
-        await this.#stepper.startAbsoluteMove(0, { speed: PROCESS_DEFAULTS.travelSpeedRpm });
-        await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.moveTimeoutMs });
+        const cur = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
+        const back = startCounts - cur;
+        if (back !== 0) {
+          await this.#stepper.startRelativeMove(back, { interrupt: true });
+          await this.#stepper.waitInPosition({ timeoutMs: PROCESS_DEFAULTS.moveTimeoutMs });
+        }
       } catch {
         // 复位失败保留原状态
       }
