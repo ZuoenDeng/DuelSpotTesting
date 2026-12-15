@@ -25,11 +25,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.Intent
@@ -159,6 +161,33 @@ private fun DeviceTab(state: UiState, viewModel: CommViewModel) {
                 enabled = state.connection == ConnStatus.CONNECTED || state.connection == ConnStatus.ERROR,
             ) { Text("断开") }
         }
+
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            var pulsesText by remember { mutableStateOf(state.calibration.pulsesPerRev.toString()) }
+            var leadText by remember { mutableStateOf("%.2f".format(state.calibration.leadMm)) }
+            OutlinedTextField(
+                value = pulsesText,
+                onValueChange = { pulsesText = it.filter { c -> c.isDigit() } },
+                label = { Text("每圈指令数", fontSize = 11.sp) },
+                singleLine = true,
+                modifier = Modifier.width(118.dp),
+            )
+            OutlinedTextField(
+                value = leadText,
+                onValueChange = { leadText = it },
+                label = { Text("导程 mm", fontSize = 11.sp) },
+                singleLine = true,
+                modifier = Modifier.width(96.dp),
+            )
+            OutlinedButton(onClick = {
+                viewModel.setCalibration(
+                    pulsesText.toIntOrNull() ?: 1000,
+                    leadText.toDoubleOrNull() ?: 4.0,
+                )
+            }) { Text("保存标定", fontSize = 12.sp) }
+        }
+        Text("实测偏大/偏小就调「导程」：实际位移 ÷ 指令位移 × 当前导程", fontSize = 10.sp, color = TextMuted)
         val context = LocalContext.current
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { context.startActivity(Intent(context, com.duelspot.stepper.app.SerialToolActivity::class.java)) }) { Text("串口收发测试（对测）") }
@@ -301,6 +330,7 @@ private fun LogTab(state: UiState, viewModel: CommViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("通信日志（${state.log.size} 条）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { viewModel.uploadLog() }) { Text("上传日志") }
             TextButton(onClick = { viewModel.clearLog() }) { Text("清空") }
         }
         HorizontalDivider(color = BorderColor)

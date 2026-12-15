@@ -161,6 +161,14 @@ data class UiState(
     val lastMotionNote: String = "",
     val offlineAlert: List<DeviceStatus> = emptyList(),
     val lastExport: String? = null,
+    val calibration: CalibrationView = CalibrationView(),
+)
+
+data class CalibrationView(
+    /** 每圈指令数（细分） */
+    val pulsesPerRev: Int = 1000,
+    /** 丝杆导程（mm） */
+    val leadMm: Double = 4.0,
 )
 
 data class SerialConfigView(

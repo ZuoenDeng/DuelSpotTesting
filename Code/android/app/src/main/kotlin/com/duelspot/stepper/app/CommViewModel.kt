@@ -42,6 +42,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         UiState(
             process = recordsStore.loadProcess(),
             records = recordsStore.load(),
+            calibration = recordsStore.loadCalibration(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -130,8 +131,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             stepper = Cl257rDriver(
                 master = m,
                 slaveId = AppConfig.STEPPER_SLAVE,
-                pulsesPerRev = AppConfig.PULSES_PER_REV,
-                leadMm = AppConfig.LEAD_MM,
+                pulsesPerRev = _state.value.calibration.pulsesPerRev,
+                leadMm = _state.value.calibration.leadMm,
             )
             resistance = ResistanceModuleDriver(
                 master = m,
@@ -423,6 +424,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         if (wasOnline) {
             appendLog("ERR", "", "${key.short} 失联：$message")
             showOfflineAlert(listOf(key), "${key.short} 失联", "运行中该设备不再应答，可重试或忽略后继续。")
+            uploadLogSilent()
         }
     }
 
@@ -441,7 +443,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             }
             try {
                 requireStepper().startRelativeMove(
-                    AppConfig.mmToCounts(step * direction),
+                    mmToCounts(step * direction),
                     speedRpmForStep(step),
                     AppConfig.ACCEL_MS,
                     AppConfig.DECEL_MS,
@@ -471,13 +473,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             try {
-                val rpmExact = step * 60.0 / AppConfig.LEAD_MM
+                val rpmExact = step * 60.0 / leadMm()
                 if (rpmExact < 1.0) {
                     // 目标速度低于 1 rpm：改为每秒走一个步长
                     while (jogActive) {
                         val cycleStart = System.currentTimeMillis()
                         requireStepper().startRelativeMove(
-                            AppConfig.mmToCounts(step * direction),
+                            mmToCounts(step * direction),
                             1,
                             AppConfig.ACCEL_MS,
                             AppConfig.DECEL_MS,
@@ -488,7 +490,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } else {
                     requireStepper().startRelativeMove(
-                        AppConfig.mmToCounts(AppConfig.JOG_TRAVEL_MM * direction),
+                        mmToCounts(AppConfig.JOG_TRAVEL_MM * direction),
                         rpmExact.toInt().coerceAtLeast(1),
                         AppConfig.ACCEL_MS,
                         AppConfig.DECEL_MS,
@@ -523,7 +525,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun speedRpmForStep(step: Double): Int =
-        (step * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+        (step * 60.0 / leadMm()).toInt().coerceAtLeast(1)
 
     fun zeroAxis() {
         if (!motionReady()) return
@@ -606,6 +608,48 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         recordsStore.saveProcess(_state.value.process)
     }
 
+    /** 当前导程（mm） */
+    private fun leadMm(): Double {
+        val value = _state.value.calibration.leadMm
+        return if (value > 0.0) value else 4.0
+    }
+
+    /** mm → 指令数（按当前标定） */
+    private fun mmToCounts(mm: Double): Int {
+        val cal = _state.value.calibration
+        val pulses = if (cal.pulsesPerRev > 0) cal.pulsesPerRev else 1000
+        return Math.round(mm / leadMm() * pulses).toInt()
+    }
+
+    /** 指令数 → mm（按当前标定） */
+    private fun countsToMm(counts: Int): Double {
+        val cal = _state.value.calibration
+        val pulses = if (cal.pulsesPerRev > 0) cal.pulsesPerRev else 1000
+        return counts.toDouble() / pulses * leadMm()
+    }
+
+    /** 保存运动标定（每圈指令数 / 导程），并重建驱动实例 */
+    fun setCalibration(pulsesPerRev: Int, lead: Double) {
+        val calibration = CalibrationView(
+            pulsesPerRev = pulsesPerRev.coerceIn(100, 1_000_000),
+            leadMm = lead.coerceIn(0.1, 100.0),
+        )
+        _state.update { it.copy(calibration = calibration) }
+        recordsStore.saveCalibration(calibration)
+        master?.let { m ->
+            stepper = Cl257rDriver(
+                master = m,
+                slaveId = AppConfig.STEPPER_SLAVE,
+                pulsesPerRev = calibration.pulsesPerRev,
+                leadMm = calibration.leadMm,
+            )
+        }
+        appendLog(
+            "INFO", "",
+            "标定已保存：每圈指令数 ${calibration.pulsesPerRev}，导程 ${calibration.leadMm} mm",
+        )
+        _state.update { it.copy(error = "标定已保存：每圈指令数 ${calibration.pulsesPerRev}，导程 ${calibration.leadMm} mm") }
+    }
     /** 点动步长（0.01 ~ 5 mm） */
     fun setStepMm(value: Double) {
         val step = value.coerceIn(AppConfig.STEP_OPTIONS_MM.first(), AppConfig.STEP_OPTIONS_MM.last())
@@ -686,12 +730,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val rampMs = (AppConfig.PRESS_PROFILE_MS / 2).toInt()
                 val startCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
                 val peakMmPerSec = 2 * process.travelMm / profileSec
-                val speedRpm = (peakMmPerSec * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+                val speedRpm = (peakMmPerSec * 60.0 / leadMm()).toInt().coerceAtLeast(1)
 
                 // 向下压接 = 负方向；速度曲线慢→快→慢（加速/减速各占一半）
                 withStepper {
                     setPositioningParams(speedRpm, rampMs, rampMs)
-                    startRelativeMove(AppConfig.mmToCounts(-process.travelMm))
+                    startRelativeMove(mmToCounts(-process.travelMm))
                 }
 
                 var sawRunning = false
@@ -729,7 +773,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val stopCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
                 val movedCounts = kotlin.math.abs(stopCounts - startCounts)
-                val movedMm = AppConfig.countsToMm(movedCounts)
+                val movedMm = countsToMm(movedCounts)
                 appendLog(
                     "INFO", "",
                     "压接到位：命令 %.2f mm，实际 %.2f mm%s".format(
@@ -740,7 +784,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 // 复位参数在保压前写好，保压结束只发目标+控制字
                 if (movedCounts > 0) {
                     val returnPeak = 2 * movedMm / profileSec
-                    val returnRpm = (returnPeak * 60.0 / AppConfig.LEAD_MM).toInt().coerceAtLeast(1)
+                    val returnRpm = (returnPeak * 60.0 / leadMm()).toInt().coerceAtLeast(1)
                     withStepper { setPositioningParams(returnRpm, rampMs, rampMs) }
                 }
 
@@ -896,6 +940,58 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 appendLog("ERR", "", "检查更新失败：$message")
             }
         }
+    }
+    /** 上传当前操作日志到 VPS（/upload），便于远程排查 */
+    fun uploadLog() {
+        val entries = _state.value.log
+        val text = buildString {
+            appendLine("DuelSpotStepper 日志 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
+            entries.forEach { appendLine("${it.time} [${it.direction}] ${it.hex} ${it.note}") }
+        }
+        val name = "applog-${SimpleDateFormat("MMdd-HHmmss", Locale.CHINA).format(Date())}.txt"
+        viewModelScope.launch {
+            _state.update { it.copy(error = "正在上传日志…") }
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { uploadBytes(text.toByteArray(Charsets.UTF_8), name) }.getOrDefault(false)
+            }
+            if (ok) {
+                appendLog("INFO", "", "日志已上传：$name")
+                _state.update { it.copy(error = "日志已上传：$name") }
+            } else {
+                appendLog("ERR", "", "日志上传失败")
+                _state.update { it.copy(error = "日志上传失败，请检查网络") }
+            }
+        }
+    }
+
+    /** 失联时静默上传一份日志，不打扰界面 */
+    private fun uploadLogSilent() {
+        val entries = _state.value.log
+        val text = buildString {
+            appendLine("DuelSpotStepper 日志 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
+            entries.forEach { appendLine("${it.time} [${it.direction}] ${it.hex} ${it.note}") }
+        }
+        val name = "applog-${SimpleDateFormat("MMdd-HHmmss", Locale.CHINA).format(Date())}.txt"
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { uploadBytes(text.toByteArray(Charsets.UTF_8), name) }
+            }
+        }
+    }
+
+    private fun uploadBytes(bytes: ByteArray, name: String): Boolean {
+        val connection = (java.net.URL("http://16.179.188.205:7001/upload").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setRequestProperty("X-Filename", name)
+        }
+        connection.outputStream.use { it.write(bytes) }
+        val code = connection.responseCode
+        connection.disconnect()
+        return code == 200
     }
     fun clearError() {
         _state.update { it.copy(error = null) }

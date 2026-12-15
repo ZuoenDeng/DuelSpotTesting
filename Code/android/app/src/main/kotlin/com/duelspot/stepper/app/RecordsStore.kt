@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import android.content.Context
 import org.json.JSONArray
@@ -74,6 +74,18 @@ class RecordsStore(private val context: Context) {
             .putFloat(KEY_FORCE, process.forceKg.toFloat())
             .putFloat(KEY_HOLD, process.holdSec.toFloat())
             .putFloat(KEY_STEP, process.stepMm.toFloat())
+            .apply()
+    }
+
+    fun loadCalibration(): CalibrationView = CalibrationView(
+        pulsesPerRev = prefs.getInt("calib.pulses", 1000),
+        leadMm = prefs.getFloat("calib.lead", 4.0f).toDouble(),
+    )
+
+    fun saveCalibration(calibration: CalibrationView) {
+        prefs.edit()
+            .putInt("calib.pulses", calibration.pulsesPerRev)
+            .putFloat("calib.lead", calibration.leadMm.toFloat())
             .apply()
     }
 
