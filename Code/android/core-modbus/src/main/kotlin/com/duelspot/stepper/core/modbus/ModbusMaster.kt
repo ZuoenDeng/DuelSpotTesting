@@ -174,8 +174,21 @@ class ModbusMaster(
                         lastError = e
                         if (e is ModbusTimeoutException) {
                             stats = stats.copy(timeouts = stats.timeouts + 1)
-                            // 迟到应答的静默窗口
-                            drainUntilMs = System.currentTimeMillis() + maxOf(80L, interFrameGapMs * 4)
+                            // 迟到应答的静默窗口：先等窗口过去并丢弃窗口内残留帧，
+                            // 再发下一次重试；否则重试刚发出的正常应答会被误当迟到数据丢弃
+                            if (attempt < maxAttempts - 1) {
+                                val until = System.currentTimeMillis() + maxOf(80L, interFrameGapMs * 4)
+                                while (System.currentTimeMillis() < until) {
+                                    while (inbox.tryReceive().isSuccess) {
+                                        stats = stats.copy(discarded = stats.discarded + 1)
+                                    }
+                                    val remaining = until - System.currentTimeMillis()
+                                    if (remaining > 0) delay(minOf(remaining, 10))
+                                }
+                                while (inbox.tryReceive().isSuccess) {
+                                    stats = stats.copy(discarded = stats.discarded + 1)
+                                }
+                            }
                         }
                         stats = stats.copy(lastError = e.message)
                         _events.tryEmit(ModbusEvent.Failure(e))
@@ -198,12 +211,6 @@ class ModbusMaster(
         var buffer = ByteArray(0)
         while (true) {
             val chunk = inbox.receive()
-            // 超时后的静默窗口：迟到帧直接丢弃
-            if (System.currentTimeMillis() < drainUntilMs) {
-                stats = stats.copy(discarded = stats.discarded + 1)
-                _events.tryEmit(ModbusEvent.Discarded(chunk))
-                continue
-            }
             buffer += chunk
             // 0x06 的应答与请求完全相同，不能当回显剥掉
             if ((adu[1].toInt() and 0xFF) != ModbusFunction.WRITE_SINGLE) {

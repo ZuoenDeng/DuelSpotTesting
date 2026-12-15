@@ -13,8 +13,8 @@ android {
         applicationId = "com.duelspot.stepper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "0.5.17"
+        versionCode = 38
+        versionName = "0.5.18"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
