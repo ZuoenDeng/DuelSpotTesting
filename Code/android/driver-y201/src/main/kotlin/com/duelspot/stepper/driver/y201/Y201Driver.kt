@@ -14,6 +14,8 @@ class Y201Driver(
     private val master: ModbusMaster,
     var slaveId: Int = 1,
     var wordOrder: Y201WordOrder = Y201WordOrder.HIGH_FIRST,
+    /** 读数符号：现场传感器下压为负时传 -1 */
+    var weightSign: Double = 1.0,
 ) {
 
     private var divisionCode: Int? = null
@@ -31,7 +33,9 @@ class Y201Driver(
             timeoutMs = timeoutMs,
             retriesOverride = retries,
         )
-        return Y201Codec.decodeWeight(words, divisionCode ?: 0, wordOrder)
+        val reading = Y201Codec.decodeWeight(words, divisionCode ?: 0, wordOrder)
+        val kg = reading.kg * weightSign
+        return reading.copy(kg = kg)
     }
 
     /** 读量程 / 最大称量 / 分度 */

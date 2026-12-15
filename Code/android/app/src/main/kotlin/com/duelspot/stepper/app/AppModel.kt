@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 /**
  * 出厂固定参数与工艺假设值（对应 Web 版 config 目录）。
@@ -18,6 +18,8 @@ object AppConfig {
     const val RESISTANCE_SLAVE = 2
     const val STEPPER_SLAVE = 3
     const val RESISTANCE_CHANNELS = 1 // 现场为单路型号（回 4 字节）
+    /** 现场称重传感器下压为负读数：乘 -1 后界面/判定显示为正压力 */
+    const val WEIGHT_SIGN = -1.0
 
     // ---- 工艺/机械（假设值，待现场确认）----
     const val LEAD_MM = 4.0

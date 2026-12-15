@@ -139,7 +139,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 slaveId = AppConfig.RESISTANCE_SLAVE,
                 modelChannels = AppConfig.RESISTANCE_CHANNELS,
             )
-            weight = Y201Driver(master = m, slaveId = AppConfig.WEIGHT_SLAVE)
+            weight = Y201Driver(master = m, slaveId = AppConfig.WEIGHT_SLAVE, weightSign = AppConfig.WEIGHT_SIGN)
 
             failures.clear()
             resetDeviceStates()

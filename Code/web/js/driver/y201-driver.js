@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Y201 数字重量变送器设备层。
  *
  * 与 CL257R / 电阻模块并列：只依赖 ModbusMaster，可共用同一条 485 总线（不同站号）。
@@ -8,20 +8,23 @@
  *   const weight = await driver.readWeight();     // { raw, kg, step, text }
  *   await driver.readSettings();                  // 量程/最大称量/分度
  */
-import { Y201Registers, divisionToStep } from './y201-registers.js';
+import { Y201Registers, divisionToStep, formatWeight } from './y201-registers.js';
 import { Y201WordOrder, decodeWeight } from './y201-codec.js';
 
 export class Y201Driver {
   #master;
   #slaveId;
   #wordOrder;
+  #weightSign;
   #divisionCode = null;
   #settings = null;
 
-  constructor({ master, slaveId = 1, wordOrder = Y201WordOrder.HIGH_FIRST }) {
+  constructor({ master, slaveId = 1, wordOrder = Y201WordOrder.HIGH_FIRST, weightSign = 1 }) {
     this.#master = master;
     this.#slaveId = slaveId;
     this.#wordOrder = wordOrder;
+    // 现场传感器下压时读数为负，乘 -1 后显示为正压力
+    this.#weightSign = weightSign < 0 ? -1 : 1;
   }
 
   get master() {
@@ -53,7 +56,8 @@ export class Y201Driver {
       options,
     );
     const weight = decodeWeight(words, this.#divisionCode, { wordOrder: this.#wordOrder });
-    return { ...weight, at: Date.now(), elapsedMs: Date.now() - startedAt };
+    const kg = weight.kg * this.#weightSign;
+    return { ...weight, kg, text: formatWeight(kg, weight.step), at: Date.now(), elapsedMs: Date.now() - startedAt };
   }
 
   /** 读量程 / 最大称量 / 分度（连接后读一次即可） */

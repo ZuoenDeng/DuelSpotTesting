@@ -268,7 +268,7 @@ class AppController {
         divisionCode: FIXED_DEVICES.weight.divisionCode,
       });
       resistance.setChannel(0, 12.4);
-      weight.setWeightKg(2.34);
+      weight.setWeightKg(-2.34); // 现场下压为负读数：取反后界面显示 +2.34
       return new MockBusTransport({ devices: [weight, resistance, stepper], latencyMs: 6 });
     }
     if (!this.#port) throw new Error('尚未选择串口设备');
@@ -314,7 +314,7 @@ class AppController {
         slaveId: FIXED_DEVICES.resistance.slaveId,
         modelChannels: FIXED_DEVICES.resistance.modelChannels,
       });
-      this.#weight = new Y201Driver({ master, slaveId: FIXED_DEVICES.weight.slaveId });
+      this.#weight = new Y201Driver({ master, slaveId: FIXED_DEVICES.weight.slaveId, weightSign: -1 });
 
       this.#resetDeviceStatus();
       const results = await this.#probeAll();
