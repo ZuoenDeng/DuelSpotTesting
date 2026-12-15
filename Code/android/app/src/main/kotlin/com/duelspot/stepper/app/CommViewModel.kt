@@ -762,12 +762,18 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val profileSec = AppConfig.PRESS_PROFILE_MS / 1000.0
                 val rampMs = (AppConfig.PRESS_PROFILE_MS / 2).toInt()
                 val startCounts = withStepper { readI32(Cl257rRegisters.FEEDBACK_POSITION) }
-                val peakMmPerSec = 2 * process.travelMm / profileSec
+                // 驱动器在启动定位时锁定加速/减速时间，途中改 P10-34 不生效。
+                // 压接移动一开始就用「加速 1s + 减速 100ms」，并降低峰值速度，
+                // 保证总时长仍约 2s；受力达标时 Bit5 停止才能立即停住。
+                val fastDecelMs = AppConfig.FAST_STOP_DECEL_MS
+                val cruiseMs = (AppConfig.PRESS_PROFILE_MS - rampMs - fastDecelMs).coerceAtLeast(0)
+                val effectiveSec = (0.5 * rampMs + cruiseMs + 0.5 * fastDecelMs) / 1000.0
+                val peakMmPerSec = process.travelMm / effectiveSec
                 val speedRpm = (peakMmPerSec * 60.0 / leadMm()).toInt().coerceAtLeast(1)
 
-                // 向下压接 = 负方向；速度曲线慢→快→慢（加速/减速各占一半）
+                // 向下压接 = 负方向
                 withStepper {
-                    setPositioningParams(speedRpm, rampMs, rampMs)
+                    setPositioningParams(speedRpm, rampMs, fastDecelMs)
                     startRelativeMove(mmToCounts(-process.travelMm))
                 }
 
@@ -822,15 +828,18 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
                 // 复位参数在保压前写好，保压结束只发目标+控制字
                 if (movedCounts > 0) {
-                    val returnPeak = 2 * movedMm / profileSec
+                    val returnPeak = movedMm / effectiveSec
                     val returnRpm = (returnPeak * 60.0 / leadMm()).toInt().coerceAtLeast(1)
-                    withStepper { setPositioningParams(returnRpm, rampMs, rampMs) }
+                    withStepper { setPositioningParams(returnRpm, rampMs, fastDecelMs) }
                 }
 
                 // 保压
                 val total = process.holdSec.coerceAtLeast(0.1)
                 var elapsed = 0.0
                 while (elapsed < total) {
+                    // 保压期间持续采样测力与电阻，判定用保压末的最新值
+                    pollWeight()
+                    pollResistance()
                     delay(100)
                     elapsed += 0.1
                     _state.update {

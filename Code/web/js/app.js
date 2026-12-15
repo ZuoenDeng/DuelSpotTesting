@@ -1128,13 +1128,18 @@ class AppController {
       const lead = Number(leadMm) > 0 ? Number(leadMm) : 4;
       const profileSec = PROCESS_DEFAULTS.pressProfileMs / 1000;
       const rampMs = Math.max(50, Math.round(PROCESS_DEFAULTS.pressProfileMs / 2));
+      // 驱动器启动定位时锁定加速/减速时间，途中改减速不生效；
+      // 一开始就减速 100ms 并降低峰值速度，总时长仍约 2s，受力达标时才能快速停住
+      const fastDecelMs = PROCESS_DEFAULTS.fastStopDecelMs ?? 100;
+      const cruiseMs = Math.max(0, PROCESS_DEFAULTS.pressProfileMs - rampMs - fastDecelMs);
+      const effectiveSec = (0.5 * rampMs + cruiseMs + 0.5 * fastDecelMs) / 1000;
 
-      // 1) 压接：从当前位置向下走「行程」，速度曲线慢→快→慢（三角形，加速/减速各占一半）
+      // 1) 压接：从当前位置向下走「行程」
       const startCounts = await this.#stepper.readU32(R.feedbackPosition, { timeoutMs: 500, retries: 1 });
-      const peakMmPerSec = (2 * travelMm) / profileSec;
+      const peakMmPerSec = travelMm / effectiveSec;
       const speedRpm = Math.max(1, Math.round((peakMmPerSec * 60) / lead));
       await this.#stepper.setPositioningParams(
-        { speed: speedRpm, accel: rampMs, decel: rampMs },
+        { speed: speedRpm, accel: rampMs, decel: fastDecelMs },
         { timeoutMs: 600, retries: 1 },
       );
       this.#setTest({
@@ -1158,11 +1163,11 @@ class AppController {
         `压接到位：命令 ${travelMm.toFixed(2)} mm，实际 ${movedMm.toFixed(2)} mm${forceReached ? '（受力达标停止）' : '（走满行程）'}`);
 
       // 复位参数在保压前就写好，保压结束即可直接发运动（减少保压后的等待）
-      const returnPeak = (2 * movedMm) / profileSec;
+      const returnPeak = movedMm / effectiveSec;
       const returnRpm = Math.max(1, Math.round((returnPeak * 60) / lead));
       if (movedCounts > 0) {
         await this.#stepper.setPositioningParams(
-          { speed: returnRpm, accel: rampMs, decel: rampMs },
+          { speed: returnRpm, accel: rampMs, decel: fastDecelMs },
           { timeoutMs: 600, retries: 1 },
         );
       }
