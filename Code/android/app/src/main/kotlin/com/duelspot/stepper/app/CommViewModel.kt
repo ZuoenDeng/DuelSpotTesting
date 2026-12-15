@@ -847,27 +847,35 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 // 保压
-                // 保压：按真实时间计时（轮询耗时不能拉长保压时间），期间持续采样测力与电阻
+                // 保压：严格按真实时间计时；测力/电阻在后台子协程采样，不拖长保压时间
                 val total = process.holdSec.coerceAtLeast(0.1)
                 val holdEnd = System.currentTimeMillis() + (total * 1000).toLong()
-                while (System.currentTimeMillis() < holdEnd) {
-                    pollWeight()
-                    pollResistance()
-                    val holdForce = _state.value.snapshot.weightKg ?: 0.0
-                    if (holdForce >= safetyLimitKg) {
-                        runCatching { withStepper { emergencyStop() } }
-                        throw IllegalStateException("保压时受力超限 %.3f kg，已急停".format(holdForce))
+                val sampleJob = launch {
+                    while (isActive && System.currentTimeMillis() < holdEnd) {
+                        pollWeight()
+                        pollResistance()
                     }
-                    val remaining = ((holdEnd - System.currentTimeMillis()) / 1000.0).coerceAtLeast(0.0)
-                    _state.update {
-                        it.copy(
-                            test = it.test.copy(
-                                phase = TestPhase.HOLDING,
-                                message = "保压中…剩余 %.1f 秒".format(remaining),
-                            ),
-                        )
+                }
+                try {
+                    while (System.currentTimeMillis() < holdEnd) {
+                        val holdForce = _state.value.snapshot.weightKg ?: 0.0
+                        if (holdForce >= safetyLimitKg) {
+                            runCatching { withStepper { emergencyStop() } }
+                            throw IllegalStateException("保压时受力超限 %.3f kg，已急停".format(holdForce))
+                        }
+                        val remaining = ((holdEnd - System.currentTimeMillis()) / 1000.0).coerceAtLeast(0.0)
+                        _state.update {
+                            it.copy(
+                                test = it.test.copy(
+                                    phase = TestPhase.HOLDING,
+                                    message = "保压中…剩余 %.1f 秒".format(remaining),
+                                ),
+                            )
+                        }
+                        delay(50)
                     }
-                    delay(50)
+                } finally {
+                    sampleJob.cancel()
                 }
                 pollWeight()
                 pollResistance()
