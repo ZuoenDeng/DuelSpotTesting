@@ -1,4 +1,4 @@
-# Android 工程（Kotlin + Compose）
+﻿# Android 工程（Kotlin + Compose）
 
 最终交付形态：双点毛细管压接及电阻检测工装的安卓平板 App。
 当前实现：RS485 三设备连接（步进驱动器 / 电阻模块 / 重量变送器）、两段压接测试流程与记录导出。
@@ -94,7 +94,7 @@ adb install -r dist/DuelSpotStepper-debug.apk
 - 三从机状态与失联弹窗（重连/忽略）、运动控制（归零/短按一步/长按连续/停止）、
   测试流程（压接→保压→判定→复位→记录）、记录持久化与 CSV 导出（导出到应用外部目录，Snackbar 显示路径）。
 - 交互差异：平板无 ESC 键，电机调节增加「停止」按钮（安全考虑）；长按 350 ms 进入连续运动，松开停止。
-- 测力采集统一由 `AppConfig.FORCE_SAMPLE_MS` 控制（当前 100 ms，测试时可改为 200/300 ms 后重新构建）；空闲时步进/电阻数据刷新由 `AppConfig.SLOW_POLL_INTERVAL_MS` 控制。
+- 测力采集统一由 `AppConfig.FORCE_SAMPLE_MS` 控制（当前 200 ms，测试时可改为 100/300 ms 后重新构建）；空闲时步进/电阻数据刷新由 `AppConfig.SLOW_POLL_INTERVAL_MS` 控制。
 
 ## 5. 待办（按步骤推进）
 

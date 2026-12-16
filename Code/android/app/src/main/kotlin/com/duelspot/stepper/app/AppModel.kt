@@ -1,4 +1,4 @@
-package com.duelspot.stepper.app
+﻿package com.duelspot.stepper.app
 
 import androidx.compose.runtime.Immutable
 
@@ -59,7 +59,7 @@ object AppConfig {
     const val CREEP_SPEED_MM_PER_SEC = 0.40
 
     /** 测力统一采集周期（ms）：待机、手动、测试各阶段共用此值 */
-    const val FORCE_SAMPLE_MS = 100L
+    const val FORCE_SAMPLE_MS = 200L
     /** 回升（复位）速度 mm/s：不做慢速回升 */
     const val RETURN_SPEED_MM_PER_SEC = 10.0
 
