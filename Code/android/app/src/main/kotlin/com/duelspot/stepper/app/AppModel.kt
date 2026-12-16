@@ -58,8 +58,8 @@ object AppConfig {
     /** 两段压接：慢速压接速度（mm/s），速度越低力过冲越小 */
     const val CREEP_SPEED_MM_PER_SEC = 0.40
 
-    /** 测力统一采集周期（ms）：待机、手动、测试各阶段共用此值 */
-    const val FORCE_SAMPLE_MS = 200L
+    /** 测力统一采集周期（ms）：待机、手动、测试各阶段共用此值；过小会被步进/电阻轮询挤占总线 */
+    const val FORCE_SAMPLE_MS = 500L
     /** 回升（复位）速度 mm/s：不做慢速回升 */
     const val RETURN_SPEED_MM_PER_SEC = 10.0
 
