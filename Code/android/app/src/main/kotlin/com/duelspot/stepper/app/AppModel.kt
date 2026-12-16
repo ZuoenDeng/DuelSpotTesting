@@ -1,4 +1,4 @@
-﻿package com.duelspot.stepper.app
+package com.duelspot.stepper.app
 
 import androidx.compose.runtime.Immutable
 
@@ -141,6 +141,13 @@ data class TestRecord(
     val pressureKg: Double,
     val resistanceOhm: Double,
     val pass: Boolean,
+)
+
+data class LogEntry(
+    val time: String,
+    val direction: String, // TX / RX / INFO / ERR
+    val hex: String,
+    val note: String,
 )
 
 data class DeviceSnapshot(

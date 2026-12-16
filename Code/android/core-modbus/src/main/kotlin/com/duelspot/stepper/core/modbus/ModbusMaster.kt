@@ -3,6 +3,9 @@ package com.duelspot.stepper.core.modbus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -10,6 +13,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ModbusTimeoutException(message: String) : Exception(message)
 
 class ModbusCrcException(message: String, val frame: ByteArray) : Exception(message)
+
+/** 通信事件：界面日志页订阅这个流 */
+sealed interface ModbusEvent {
+    data class Tx(val frame: ByteArray) : ModbusEvent
+    data class Rx(val frame: ByteArray, val rttMs: Double) : ModbusEvent
+    data class Retry(val attempt: Int, val reason: String?) : ModbusEvent
+    data class Failure(val error: Throwable) : ModbusEvent
+    data class BadFrame(val frame: ByteArray) : ModbusEvent
+    data class Unsolicited(val bytes: ByteArray) : ModbusEvent
+    data class Discarded(val bytes: ByteArray) : ModbusEvent
+}
 
 /**
  * Modbus RTU 主站（半双工事务模型）。
@@ -28,6 +42,8 @@ class ModbusMaster(
 
     private val mutex = Mutex()
     private val inbox = Channel<ByteArray>(Channel.UNLIMITED)
+    private val _events = MutableSharedFlow<ModbusEvent>(extraBufferCapacity = 256)
+    val events: SharedFlow<ModbusEvent> = _events.asSharedFlow()
 
     /** 超时后的静默窗口：丢弃迟到的应答字节 */
     @Volatile
@@ -98,19 +114,26 @@ class ModbusMaster(
             try {
                 var lastError: Throwable? = null
                 for (attempt in 0 until maxAttempts) {
+                    if (attempt > 0) _events.tryEmit(ModbusEvent.Retry(attempt, lastError?.message))
+                    _events.tryEmit(ModbusEvent.Tx(adu))
                     try {
+                        val startedAt = System.nanoTime()
                         val frame = withTimeoutOrNull(timeout) { awaitFrame(adu) }
                             ?: throw ModbusTimeoutException(
                                 "应答超时（${timeout} ms，站号 ${adu[0].toInt() and 0xFF}）",
                             )
+                        val rttMs = (System.nanoTime() - startedAt) / 1_000_000.0
                         if (!Crc16.isValid(frame)) {
+                            _events.tryEmit(ModbusEvent.BadFrame(frame))
                             throw ModbusCrcException("CRC 校验失败：${frame.toHexString()}", frame)
                         }
                         val parsed = parse(frame)
+                        _events.tryEmit(ModbusEvent.Rx(frame, rttMs))
                         return@withLock parsed
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: ModbusSlaveException) {
+                        _events.tryEmit(ModbusEvent.Failure(e))
                         throw e
                     } catch (e: Exception) {
                         lastError = e
@@ -129,6 +152,7 @@ class ModbusMaster(
                                 }
                             }
                         }
+                        _events.tryEmit(ModbusEvent.Failure(e))
                         if (attempt == maxAttempts - 1) throw e
                     }
                 }

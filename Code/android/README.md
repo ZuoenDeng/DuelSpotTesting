@@ -1,4 +1,4 @@
-﻿# Android 工程（Kotlin + Compose）
+# Android 工程（Kotlin + Compose）
 
 最终交付形态：双点毛细管压接及电阻检测工装的安卓平板 App。
 当前实现：RS485 三设备连接（步进驱动器 / 电阻模块 / 重量变送器）、两段压接测试流程与记录导出。
@@ -17,7 +17,7 @@ android/
 ├── driver-resistance/  纯 Kotlin/JVM：电阻采集模块（单路/8 路型号、通道解码、模拟设备）
 ├── driver-y201/        纯 Kotlin/JVM：重量变送器（毛重/量程/分度/置零、模拟设备）
 ├── transport-serial/   Android 库：/dev/ttyS* 原生串口（termios + select，JNI）
-└── app/                Compose 界面：主工装界面 + 通信抽屉（串口/标定/设备状态）
+└── app/                Compose 界面：主工装界面 + 通信抽屉（串口/标定/设备状态/日志）
 ```
 
 依赖方向：`app → driver-cl257r → core-modbus`、`app → driver-resistance → core-modbus`、`app → driver-y201 → core-modbus`、`app → transport-serial → core-modbus`。
@@ -90,7 +90,7 @@ adb install -r dist/DuelSpotStepper-debug.apk
 
 - 主界面按 `Doc/工装平板UI原型 1024×600 (5).html` 与参考图实现：顶部标题 + RS-485 状态 + 流水号 + 时钟；
   左栏行程/受力/保持时间/操作，中栏电机调节与测力/电阻/运行状态，右栏测试数据记录。
-- 右上角 RS-485 状态胶囊点击打开通信抽屉（串口连接 / 每圈指令数标定 / 从机状态）。
+- 右上角 RS-485 状态胶囊点击打开通信抽屉（设备连接 / 每圈指令数标定 / 从机状态 / 日志）；日志页可看 TX/RX 帧和关键操作记录，并上传到 VPS。
 - 三从机状态与失联弹窗（重连/忽略）、运动控制（归零/短按一步/长按连续/停止）、
   测试流程（压接→保压→判定→复位→记录）、记录持久化与 CSV 导出（导出到应用外部目录，Snackbar 显示路径）。
 - 交互差异：平板无 ESC 键，电机调节增加「停止」按钮（安全考虑）；长按 350 ms 进入连续运动，松开停止。

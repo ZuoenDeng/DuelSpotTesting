@@ -3,6 +3,7 @@ package com.duelspot.stepper.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.duelspot.stepper.core.modbus.ModbusEvent
 import com.duelspot.stepper.core.process.MotionArbiter
 import com.duelspot.stepper.core.process.MotionOwner
 import com.duelspot.stepper.core.process.PressCycle
@@ -55,7 +56,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var weight: Y201Driver? = null
 
     private var pollJob: Job? = null
-    private var pressureJob: Job? = null
+    private var logJob: Job? = null
     private var jogTimer: Job? = null
     private var safetyJob: Job? = null
     private var testJob: Job? = null
@@ -67,8 +68,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var jogActive = false
     private val failures = mutableMapOf<DeviceKey, Int>()
     private val skipUntil = mutableMapOf<DeviceKey, Long>()
+    private val logRepository: LogRepository by lazy { LogRepository(viewModelScope) }
+    /** 界面日志流：由 LogRepository 单独限流刷新（约 4 Hz） */
+    val logEntries: StateFlow<List<LogEntry>> get() = logRepository.entries
+
     init {
         refreshPorts()
+        appendLog("INFO", "", "界面已启动；参数固定 9600 8N1，站号 重量1/电阻2/步进3")
     }
 
     /* ------------------------------ 串口与连接 ------------------------------ */
@@ -98,6 +104,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(connection = ConnStatus.CONNECTING, connText = "连接中…", error = null) }
+        appendLog("INFO", "", "开始连接：$path，9600 8N1，三设备站号 1/2/3")
 
         try {
             val t = TtySerialTransport(path)
@@ -108,6 +115,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 interFrameGapMs = AppConfig.FRAME_GAP_MS,
             )
             m.attach()
+            bindLog(m)
             t.open(
                 SerialConfig(
                     baudRate = AppConfig.BAUD_RATE,
@@ -142,14 +150,20 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(connection = ConnStatus.ERROR, connText = "通信异常", error = "串口已打开，但三台从机均无响应")
                 }
+                appendLog("ERR", "", "串口已打开，但三台从机均无响应")
                 return
             }
 
             _state.update {
                 it.copy(connection = ConnStatus.CONNECTED, connText = "通信在线", error = null)
             }
-            startPressureSampling()
-            pollOnce()
+            appendLog("INFO", "", "串口连接成功，在线从机 ${results.count { it.second }}/3")
+            weight?.settings?.let { s ->
+                appendLog(
+                    "INFO", "",
+                    "Y201 设置：分度码 ${s.divisionCode}（步进 ${s.divisionStep} kg），量程 ${s.sensorRange}，最大称量 ${s.maxCapacity}",
+                )
+            }
             startPolling()
             val offline = results.filter { !it.second }.map { it.first }
             if (offline.isNotEmpty()) {
@@ -159,6 +173,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             closeTransport()
             val message = CommErrors.describe(e)
             _state.update { it.copy(connection = ConnStatus.ERROR, connText = "连接失败", error = message) }
+            appendLog("ERR", "", "连接失败：$message")
         }
     }
 
@@ -166,14 +181,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             pollJob?.cancel()
             pollJob = null
-            pressureJob?.cancel()
-            pressureJob = null
             jogTimer?.cancel()
             stopDownSafetyWatch()
             clearMotion()
             jogActive = false
             testJob?.cancel()
             closeTransport()
+            appendLog("INFO", "", "已断开连接")
             _state.update {
                 it.copy(
                     connection = ConnStatus.DISCONNECTED,
@@ -189,8 +203,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun closeTransport() {
-        pressureJob?.cancel()
-        pressureJob = null
+        logJob?.cancel()
+        logJob = null
         runCatching { transport?.close() }
         transport = null
         master = null
@@ -310,33 +324,29 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private fun startPolling() {
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
-            while (isActive) {
-                if (!appVisible && !motionBusy && testJob?.isActive != true) {
-                    delay(500)
-                    continue
-                }
-                val started = System.currentTimeMillis()
-                pollOnce()
-                val elapsed = System.currentTimeMillis() - started
-                delay((AppConfig.SLOW_POLL_INTERVAL_MS - elapsed).coerceAtLeast(50))
-            }
-        }
-    }
-
-    /**
-     * 测力统一采集：连接期间始终由这一个任务按 FORCE_SAMPLE_MS 刷新测力，
-     * 待机、手动、快速接近、慢速压接、保压均共用同一频率。
-     */
-    private fun startPressureSampling() {
-        pressureJob?.cancel()
-        pressureJob = viewModelScope.launch {
+            var lastSlowPollAt = 0L
             while (isActive) {
                 if (!appVisible && !motionBusy && testJob?.isActive != true) {
                     delay(AppConfig.FORCE_SAMPLE_MS)
                     continue
                 }
                 val started = System.currentTimeMillis()
+                // 测力优先：每个周期先采集测力，再在空闲时刷新较慢的步进/电阻数据
                 pollWeight()
+                // 运动阶段记录每次测力采样，供定位运动期读数异常
+                if (motionBusy) {
+                    val snapshot = _state.value.snapshot
+                    appendLog(
+                        "INFO", "",
+                        "运动采样 raw=${snapshot.weightRaw ?: "-"} kg=%.3f".format(snapshot.weightKg ?: 0.0),
+                    )
+                }
+                if (!motionBusy && testJob?.isActive != true &&
+                    System.currentTimeMillis() - lastSlowPollAt >= AppConfig.SLOW_POLL_INTERVAL_MS
+                ) {
+                    pollOnce()
+                    lastSlowPollAt = System.currentTimeMillis()
+                }
                 val elapsed = System.currentTimeMillis() - started
                 delay((AppConfig.FORCE_SAMPLE_MS - elapsed).coerceAtLeast(0))
             }
@@ -344,7 +354,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun pollOnce() {
-        // 测力由 startPressureSampling() 单独每隔 FORCE_SAMPLE_MS 统一采集，
+        // 测力由 startPolling() 的每个周期优先采集；
         // 这里只负责步进/电阻的较慢刷新，避免测试/运动时额外占用 485 总线。
         if (motionBusy) return
         pollStepper()
@@ -445,13 +455,16 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         val count = (failures[key] ?: 0) + 1
         failures[key] = count
         val message = CommErrors.describe(error)
+        if (count == 1) appendLog("ERR", "", "${key.short} 通信失败 1 次：$message")
         if (count < 3) return
 
         val wasOnline = _state.value.devices[key]?.state == DeviceState.ONLINE
         skipUntil[key] = System.currentTimeMillis() + 3000L
         setDevice(key, DeviceState.OFFLINE, "", message)
         if (wasOnline) {
+            appendLog("ERR", "", "${key.short} 失联：$message")
             showOfflineAlert(listOf(key), "${key.short} 失联", "运行中该设备不再应答，可重试或忽略后继续。")
+            uploadLogSilent()
         }
     }
 
@@ -468,6 +481,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     lastMotionNote = (if (direction > 0) "上升 " else "下降 ") + "%.2f mm".format(step),
                 )
             }
+            appendLog("INFO", "", "点动${if (direction > 0) "上升" else "下降"} step=%.2f mm speed=%d rpm".format(step, speedRpmForStep(step)))
             try {
                 // 手动下降前先实时读一次测力：压力 ≥ 5 kg 时禁止继续下移
                 if (direction < 0 && refuseDownIfPressureHigh()) return@launch
@@ -481,6 +495,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 requireStepper().waitInPosition(AppConfig.MOVE_TIMEOUT_MS)
                 pollOnce()
             } catch (e: Exception) {
+                appendLog("ERR", "", "点动失败：${CommErrors.describe(e)}")
                 _state.update { it.copy(error = "点动失败：${CommErrors.describe(e)}") }
             } finally {
                 if (direction < 0) stopDownSafetyWatch()
@@ -495,6 +510,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         val force = _state.value.snapshot.weightKg ?: 0.0
         if (force < AppConfig.COLLISION_FORCE_KG) return false
         val message = "压力 %.2f kg ≥ %.1f kg，禁止继续下降".format(force, AppConfig.COLLISION_FORCE_KG)
+        appendLog("ERR", "", "防撞保护：$message")
         _state.update { it.copy(error = message) }
         return true
     }
@@ -511,6 +527,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 if (force >= AppConfig.COLLISION_FORCE_KG) {
                     runCatching { requireStepper().stopMotion() }
                     val message = "压力 %.2f kg ≥ %.1f kg，已停止下降".format(force, AppConfig.COLLISION_FORCE_KG)
+                    appendLog("ERR", "", "防撞保护：$message")
                     _state.update { it.copy(error = message) }
                     if (isLongPress) {
                         // 长按流程：停止后解除运动状态，避免卡在“运动忙”
@@ -572,6 +589,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     lastMotionNote = if (direction > 0) "上升中…（松开立即停止）" else "下降中…（松开立即停止）",
                 )
             }
+            appendLog(
+                "INFO", "",
+                "长按${if (direction > 0) "上升" else "下降"}开始 step=%.2f mm speed=%d rpm".format(
+                    step, (step * 60.0 / leadMm()).toInt().coerceAtLeast(1),
+                ),
+            )
             try {
                 // 手动下降前先实时读一次测力：压力 ≥ 5 kg 时禁止继续下移
                 if (direction < 0) {
@@ -617,6 +640,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 endMotion(MotionOwner.JOG_LONG)
                 _state.update { it.copy(motionBusy = false) }
                 _state.update { it.copy(error = "连续运动失败：${CommErrors.describe(e)}") }
+                appendLog("ERR", "", "连续运动失败：${CommErrors.describe(e)}")
             }
         }
     }
@@ -627,6 +651,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         jogTimer = null
         if (!jogActive) return
         jogActive = false
+        appendLog("INFO", "", "松开停止：发送停止指令")
         viewModelScope.launch {
             runCatching { requireStepper().stopMotion() }
             delay(150)
@@ -652,7 +677,9 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 adjustTravelTo(0.0)
                 pollOnce()
+                appendLog("INFO", "", "回零完成，位置已清零")
             } catch (e: Exception) {
+                appendLog("ERR", "", "回零失败：${CommErrors.describe(e)}")
                 _state.update { it.copy(error = "回零失败：${CommErrors.describe(e)}") }
             } finally {
                 endMotion(MotionOwner.ZERO)
@@ -669,6 +696,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { requireStepper().emergencyStop() }
             clearMotion()
             _state.update { it.copy(motionBusy = false, lastMotionNote = "已急停") }
+            appendLog("INFO", "", "已发送急停指令（控制字 Bit6）")
         }
     }
 
@@ -679,6 +707,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { requireStepper().stopMotion() }
             clearMotion()
             _state.update { it.copy(motionBusy = false, lastMotionNote = "已停止") }
+            appendLog("INFO", "", "已发送停止指令（控制字 Bit5）")
         }
     }
 
@@ -854,6 +883,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
+            appendLog(
+                "INFO", "",
+                "开始测试：行程 %.2f mm，受力 %.3f kg，保持 %.1f 秒".format(
+                    process.travelMm, process.forceKg, process.holdSec,
+                ),
+            )
             var pressure = 0.0
             var resistance: Double? = null
             var startCounts = 0
@@ -878,6 +913,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val baselineForce = _state.value.snapshot.weightKg ?: 0.0
                 val contactThreshold = PressRules.contactThresholdKg(baselineForce, AppConfig.CONTACT_DELTA_KG)
                 val cycle = PressCycle(process.forceKg, contactThreshold, safetyLimitKg)
+                appendLog("INFO", "", "测力基线 %.3f kg，接触判定阈值 %.3f kg".format(baselineForce, contactThreshold))
 
                 // 第一段：快速接近（约 2 s 梯形曲线）
                 withStepper {
@@ -901,11 +937,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         PressDecision.FORCE_REACHED -> {
                             forceReached = true
+                            appendLog("INFO", "", "快速接近阶段受力达标：%.3f kg（设定 %.3f kg）".format(force, process.forceKg))
                             stopPressMotion()
                             break
                         }
                         PressDecision.CONTACT_DETECTED -> {
                             contactDetected = true
+                            appendLog("INFO", "", "检测到接触：%.3f kg，切换慢速压接".format(force))
                             stopPressMotion()
                             break
                         }
@@ -924,6 +962,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     val settledForce = _state.value.snapshot.weightKg ?: 0.0
                     if (cycle.confirmForceAfterStop(settledForce)) {
                         forceReached = true
+                        appendLog("INFO", "", "停止后受力达标：%.3f kg（设定 %.3f kg）".format(settledForce, process.forceKg))
                     }
                 }
 
@@ -954,6 +993,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                                 PressDecision.FORCE_REACHED -> {
                                     forceReached = true
+                                    appendLog("INFO", "", "慢速压接阶段受力达标：%.3f kg（设定 %.3f kg）".format(force, process.forceKg))
                                     stopPressMotion()
                                     break
                                 }
@@ -1051,6 +1091,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         ),
                     )
                 }
+                appendLog(
+                    "INFO", "",
+                    "测试完成 #${record.seq}：压力 %.3f kg，电阻 %s，%s".format(
+                        pressure, resistance?.let { "%.1f Ω".format(it) } ?: "-", if (pass) "合格" else "不合格",
+                    ),
+                )
             } catch (e: Exception) {
                 // 任何中断（含安全保护）都先尝试把轴退回起点，避免停在压紧位置
                 if (axisDown) {
@@ -1068,6 +1114,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         axisDown = false
                         back
                     }.getOrNull()
+                    appendLog("INFO", "", "测试中断，已尝试自动回升复位到起点")
                 }
                 val message = CommErrors.describe(e)
                 // 不论测试结果如何，都要把这次测试记录到右侧列表（中断按不合格记录）
@@ -1089,6 +1136,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(records = records) }
                 }
                 _state.update { it.copy(test = TestRun(TestPhase.ERROR, "测试中断：$message")) }
+                appendLog("ERR", "", "测试中断：$message")
             } finally {
                 endMotion(MotionOwner.TEST)
                 _state.update { it.copy(motionBusy = motionArbiter.isBusy()) }
@@ -1110,6 +1158,54 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearExportNote() {
         _state.update { it.copy(lastExport = null) }
+    }
+
+    private fun bindLog(master: ModbusMaster) {
+        logJob?.cancel()
+        logJob = viewModelScope.launch {
+            master.events.collect { event ->
+                when (event) {
+                    is ModbusEvent.Tx -> appendLog("TX", event.frame.toHex(), "发送")
+                    is ModbusEvent.Rx -> appendLog("RX", event.frame.toHex(), "应答 %.1f ms".format(event.rttMs))
+                    is ModbusEvent.Retry -> appendLog("INFO", "", "第 ${event.attempt} 次重试（${event.reason ?: ""}）")
+                    is ModbusEvent.BadFrame -> appendLog("ERR", event.frame.toHex(), "CRC 校验失败")
+                    is ModbusEvent.Failure -> appendLog("ERR", "", event.error.message ?: "通信错误")
+                    is ModbusEvent.Unsolicited -> appendLog("INFO", event.bytes.toHex(), "未请求的数据")
+                    is ModbusEvent.Discarded -> appendLog("INFO", event.bytes.toHex(), "超时后的迟到数据（已丢弃）")
+                }
+            }
+        }
+    }
+
+    private fun appendLog(direction: String, hex: String, note: String) {
+        logRepository.append(direction, hex, note)
+    }
+
+    fun clearLog() {
+        logRepository.clear()
+    }
+
+    private fun ByteArray.toHex(): String =
+        joinToString(" ") { "%02X".format(it) }
+
+    /** 上传当前操作日志到 VPS（/upload），便于远程排查 */
+    fun uploadLog() {
+        viewModelScope.launch {
+            _state.update { it.copy(error = "正在上传日志…") }
+            val result = logRepository.upload()
+            if (result.ok) {
+                _state.update { it.copy(error = "日志已上传：${result.name}") }
+                appendLog("INFO", "", "日志已上传：${result.name}")
+            } else {
+                _state.update { it.copy(error = "日志上传失败，请检查网络") }
+                appendLog("ERR", "", "日志上传失败")
+            }
+        }
+    }
+
+    /** 失联时静默上传一份日志，不打扰界面 */
+    private fun uploadLogSilent() {
+        viewModelScope.launch { logRepository.upload() }
     }
 
     /** 检查并安装 VPS 上的新版本 */

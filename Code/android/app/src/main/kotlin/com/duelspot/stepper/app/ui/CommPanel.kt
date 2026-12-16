@@ -15,21 +15,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +56,8 @@ import com.duelspot.stepper.app.UiState
  */
 @Composable
 fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+
     Box(Modifier.fillMaxSize()) {
         // 遮罩
         Box(
@@ -78,7 +85,24 @@ fun CommPanel(state: UiState, viewModel: CommViewModel, onClose: () -> Unit) {
                 TextButton(onClick = onClose) { Text("关闭") }
             }
 
-            DeviceTab(state, viewModel)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                listOf("设备", "日志").forEachIndexed { index, label ->
+                    TextButton(
+                        onClick = { tab = index },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = if (tab == index) BrandBlue else TextMuted,
+                        ),
+                    ) {
+                        Text(label, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+            HorizontalDivider(color = BorderColor)
+
+            when (tab) {
+                0 -> DeviceTab(state, viewModel)
+                else -> LogTab(viewModel)
+            }
         }
     }
 }
@@ -219,6 +243,45 @@ private fun DeviceRow(state: UiState, viewModel: CommViewModel, key: DeviceKey) 
             onClick = { viewModel.toggleIgnore(key) },
             enabled = state.connection == ConnStatus.CONNECTED,
         ) { Text(if (status.state == DeviceState.IGNORED) "启用" else "忽略", fontSize = 11.sp) }
+    }
+}
+
+@Composable
+private fun LogTab(viewModel: CommViewModel) {
+    val logs by viewModel.logEntries.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("通信日志（显示最近 ${logs.size} 条）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { viewModel.uploadLog() }) { Text("上传日志") }
+            TextButton(onClick = { viewModel.clearLog() }) { Text("清空") }
+        }
+        HorizontalDivider(color = BorderColor)
+        LazyColumn(Modifier.weight(1f)) {
+            items(logs) { entry ->
+                val color = when (entry.direction) {
+                    "TX" -> BrandBlue
+                    "RX" -> SuccessGreen
+                    "ERR" -> ErrorRed
+                    else -> TextMuted
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(
+                        "${entry.time}  ${entry.direction}  ${entry.note}",
+                        fontSize = 10.sp,
+                        color = color,
+                    )
+                    if (entry.hex.isNotBlank()) {
+                        Text(
+                            entry.hex,
+                            fontSize = 10.sp,
+                            color = TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
