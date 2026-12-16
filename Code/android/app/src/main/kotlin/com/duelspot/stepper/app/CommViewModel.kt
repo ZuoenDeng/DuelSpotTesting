@@ -55,6 +55,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     private var weight: Y201Driver? = null
 
     private var pollJob: Job? = null
+    private var pressureJob: Job? = null
     private var jogTimer: Job? = null
     private var safetyJob: Job? = null
     private var testJob: Job? = null
@@ -147,6 +148,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(connection = ConnStatus.CONNECTED, connText = "通信在线", error = null)
             }
+            startPressureSampling()
             pollOnce()
             startPolling()
             val offline = results.filter { !it.second }.map { it.first }
@@ -164,6 +166,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             pollJob?.cancel()
             pollJob = null
+            pressureJob?.cancel()
+            pressureJob = null
             jogTimer?.cancel()
             stopDownSafetyWatch()
             clearMotion()
@@ -185,6 +189,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun closeTransport() {
+        pressureJob?.cancel()
+        pressureJob = null
         runCatching { transport?.close() }
         transport = null
         master = null
@@ -312,20 +318,37 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val started = System.currentTimeMillis()
                 pollOnce()
                 val elapsed = System.currentTimeMillis() - started
-                delay((AppConfig.POLL_INTERVAL_MS - elapsed).coerceAtLeast(50))
+                delay((AppConfig.SLOW_POLL_INTERVAL_MS - elapsed).coerceAtLeast(50))
+            }
+        }
+    }
+
+    /**
+     * 测力统一采集：连接期间始终由这一个任务按 FORCE_SAMPLE_MS 刷新测力，
+     * 待机、手动、快速接近、慢速压接、保压均共用同一频率。
+     */
+    private fun startPressureSampling() {
+        pressureJob?.cancel()
+        pressureJob = viewModelScope.launch {
+            while (isActive) {
+                if (!appVisible && !motionBusy && testJob?.isActive != true) {
+                    delay(AppConfig.FORCE_SAMPLE_MS)
+                    continue
+                }
+                val started = System.currentTimeMillis()
+                pollWeight()
+                val elapsed = System.currentTimeMillis() - started
+                delay((AppConfig.FORCE_SAMPLE_MS - elapsed).coerceAtLeast(0))
             }
         }
     }
 
     private suspend fun pollOnce() {
-        if (motionBusy) {
-            // 运动期间也刷新测力：测试循环自己会读测力，点动/长按则由这里读，避免力值冻结
-            if (testJob?.isActive != true) pollWeight()
-        } else {
-            pollStepper()
-            pollWeight()
-            pollResistance()
-        }
+        // 测力由 startPressureSampling() 单独每隔 FORCE_SAMPLE_MS 统一采集，
+        // 这里只负责步进/电阻的较慢刷新，避免测试/运动时额外占用 485 总线。
+        if (motionBusy) return
+        pollStepper()
+        pollResistance()
     }
 
     private suspend fun pollStepper() {
@@ -350,6 +373,29 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFailure(DeviceKey.STEPPER, e)
+        }
+    }
+
+    /** 只读状态字（1 次事务），供停稳检测等控制循环使用，尽量少占用测力总线时间 */
+    private suspend fun pollStepperStatusOnly() {
+        val s = stepper ?: return
+        val stateNow = _state.value.devices[DeviceKey.STEPPER]?.state
+        if (stateNow == DeviceState.IGNORED) return
+        if (stateNow == DeviceState.OFFLINE && System.currentTimeMillis() < (skipUntil[DeviceKey.STEPPER] ?: 0L)) return
+        try {
+            val status = s.readStatus()
+            failures[DeviceKey.STEPPER] = 0
+            setDevice(
+                DeviceKey.STEPPER,
+                DeviceState.ONLINE,
+                "状态字 0x%04X（%s）".format(status.raw, status.text),
+                "",
+            )
+            _state.update { it.copy(snapshot = it.snapshot.copy(stepperStatus = status.raw)) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -446,7 +492,6 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 手动下降前检查：压力 ≥ 5 kg 时拒绝下降，返回 true 表示已拒绝 */
     private suspend fun refuseDownIfPressureHigh(): Boolean {
-        pollWeight()
         val force = _state.value.snapshot.weightKg ?: 0.0
         if (force < AppConfig.COLLISION_FORCE_KG) return false
         val message = "压力 %.2f kg ≥ %.1f kg，禁止继续下降".format(force, AppConfig.COLLISION_FORCE_KG)
@@ -455,14 +500,13 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 手动下降过程中的实时防撞保护：每 50ms 读一次测力，
+     * 手动下降过程中的实时防撞保护：读取统一采样器的最新测力，
      * 压力 ≥ 5 kg 立即停止下降（保护工件/工装，防止撞机）。
      */
     private fun startDownSafetyWatch(isLongPress: Boolean) {
         stopDownSafetyWatch()
         safetyJob = viewModelScope.launch {
             while (isActive) {
-                pollWeight()
                 val force = _state.value.snapshot.weightKg ?: 0.0
                 if (force >= AppConfig.COLLISION_FORCE_KG) {
                     runCatching { requireStepper().stopMotion() }
@@ -478,7 +522,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@launch
                 }
-                delay(AppConfig.COLLISION_POLL_MS)
+                delay(AppConfig.FORCE_SAMPLE_MS)
             }
         }
     }
@@ -495,12 +539,11 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 等电机停稳，期间持续读测力并检查安全限值/驱动器故障 */
+    /** 等电机停稳；测力由统一采样器刷新，这里检查安全限值/驱动器故障 */
     private suspend fun waitForMotionStop(safetyLimitKg: Double, timeoutMs: Long = 2000) {
         var waited = 0L
         while (waited < timeoutMs) {
-            pollWeight()
-            pollStepper()
+            pollStepperStatusOnly()
             val force = _state.value.snapshot.weightKg ?: 0.0
             if (force >= safetyLimitKg) {
                 runCatching { withStepper { emergencyStop() } }
@@ -511,8 +554,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 throw IllegalStateException("驱动器报故障，请检查 P0B-08")
             }
             if (word == null || ((word shr 2) and 1) == 0) return
-            delay(50)
-            waited += 50
+            delay(AppConfig.FORCE_SAMPLE_MS)
+            waited += AppConfig.FORCE_SAMPLE_MS
         }
     }
 
@@ -831,8 +874,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 // 超出设定受力太多的安全限值：兜底急停，防止压坏工件
                 val safetyLimitKg = PressRules.safetyLimitKg(process.forceKg)
 
-                // 空载基线：快速接近阶段用「基线 + 0.3 kg」判定接触
-                pollWeight()
+                // 空载基线：取统一测力采样器的最近结果，快速接近阶段用「基线 + 0.3 kg」判定接触
                 val baselineForce = _state.value.snapshot.weightKg ?: 0.0
                 val contactThreshold = PressRules.contactThresholdKg(baselineForce, AppConfig.CONTACT_DELTA_KG)
                 val cycle = PressCycle(process.forceKg, contactThreshold, safetyLimitKg)
@@ -849,9 +891,8 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                 val moveStart = System.currentTimeMillis()
                 val expectedEnd = moveStart + profile.expectedMotionMs + 150
                 val deadline = moveStart + profile.deadlineMs
-                // 快速接近阶段只读测力（不穿插读驱动器状态），采样约 40 ms/次
+                // 测力由统一采样器每 FORCE_SAMPLE_MS 采集一次；这里只读取最新快照做判断
                 while (System.currentTimeMillis() < deadline) {
-                    pollWeight()
                     val force = _state.value.snapshot.weightKg ?: 0.0
                     when (cycle.approach(force)) {
                         PressDecision.SAFETY_EXCEEDED -> {
@@ -871,12 +912,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         else -> {}
                     }
                     if (System.currentTimeMillis() >= expectedEnd) {
-                        pollStepper()
+                        pollStepperStatusOnly()
                         val word = _state.value.snapshot.stepperStatus
                         if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
                         if (word == null || ((word shr 2) and 1) == 0) break
                     }
-                    delay(AppConfig.FORCE_POLL_MS)
+                    delay(AppConfig.FORCE_SAMPLE_MS)
                 }
                 waitForMotionStop(safetyLimitKg)
                 if (!forceReached) {
@@ -904,9 +945,7 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                         val creepExpectedEnd = creepStart + creepExpectedMs + 200
                         val creepDeadline = creepStart + creepExpectedMs + 1500
                         while (System.currentTimeMillis() < creepDeadline) {
-                            // 慢速段压力采样周期：固定约 300 ms（测力读耗时计入周期）
-                            val sampleStart = System.currentTimeMillis()
-                            pollWeight()
+                            // 测力由统一采样器按 FORCE_SAMPLE_MS 采集，这里只读取最新快照
                             val force = _state.value.snapshot.weightKg ?: 0.0
                             when (cycle.creep(force)) {
                                 PressDecision.SAFETY_EXCEEDED -> {
@@ -921,13 +960,12 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                                 else -> {}
                             }
                             if (System.currentTimeMillis() >= creepExpectedEnd) {
-                                pollStepper()
+                                pollStepperStatusOnly()
                                 val word = _state.value.snapshot.stepperStatus
                                 if (word != null && (word shr 3) and 1 == 1) throw IllegalStateException("驱动器报故障，请检查 P0B-08")
                                 if (word == null || ((word shr 2) and 1) == 0) break
                             }
-                            val sampleElapsed = System.currentTimeMillis() - sampleStart
-                            delay((AppConfig.CREEP_POLL_MS - sampleElapsed).coerceAtLeast(0))
+                            delay(AppConfig.FORCE_SAMPLE_MS)
                         }
                         waitForMotionStop(safetyLimitKg)
                     }
@@ -943,38 +981,27 @@ class CommViewModel(app: Application) : AndroidViewModel(app) {
                     withStepper { setPositioningParams(returnRpm, AppConfig.ACCEL_MS, AppConfig.DECEL_MS) }
                 }
 
-                // 保压：严格按真实时间计时；测力/电阻在后台子协程采样，不拖长保压时间
+                // 保压：严格按真实时间计时；测力由统一采样器继续按 FORCE_SAMPLE_MS 采集
                 cycle.beginHold()
                 val total = process.holdSec.coerceAtLeast(0.1)
                 val holdEnd = System.currentTimeMillis() + (total * 1000).toLong()
-                val sampleJob = launch {
-                    while (isActive && System.currentTimeMillis() < holdEnd) {
-                        pollWeight()
-                        pollResistance()
+                while (System.currentTimeMillis() < holdEnd) {
+                    val holdForce = _state.value.snapshot.weightKg ?: 0.0
+                    if (cycle.holdExceeded(holdForce)) {
+                        runCatching { withStepper { emergencyStop() } }
+                        throw IllegalStateException("保压时受力超限 %.3f kg，已急停".format(holdForce))
                     }
-                }
-                try {
-                    while (System.currentTimeMillis() < holdEnd) {
-                        val holdForce = _state.value.snapshot.weightKg ?: 0.0
-                        if (cycle.holdExceeded(holdForce)) {
-                            runCatching { withStepper { emergencyStop() } }
-                            throw IllegalStateException("保压时受力超限 %.3f kg，已急停".format(holdForce))
-                        }
-                        val remaining = ((holdEnd - System.currentTimeMillis()) / 1000.0).coerceAtLeast(0.0)
-                        _state.update {
-                            it.copy(
-                                test = it.test.copy(
-                                    phase = TestPhase.HOLDING,
-                                    message = "保压中…剩余 %.1f 秒".format(remaining),
-                                ),
-                            )
-                        }
-                        delay(50)
+                    val remaining = ((holdEnd - System.currentTimeMillis()) / 1000.0).coerceAtLeast(0.0)
+                    _state.update {
+                        it.copy(
+                            test = it.test.copy(
+                                phase = TestPhase.HOLDING,
+                                message = "保压中…剩余 %.1f 秒".format(remaining),
+                            ),
+                        )
                     }
-                } finally {
-                    sampleJob.cancel()
+                    delay(50)
                 }
-                pollWeight()
                 pollResistance()
 
                 // 判定

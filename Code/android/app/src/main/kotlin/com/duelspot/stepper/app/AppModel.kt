@@ -34,7 +34,6 @@ object AppConfig {
     const val FORCE_STEP_KG = 0.01
     /** 手动下降防撞保护：压力 ≥ 5 kg 时禁止继续下降 */
     const val COLLISION_FORCE_KG = 5.0
-    const val COLLISION_POLL_MS = 50L
     const val HOLD_STEP_SEC = 0.1
 
     const val TRAVEL_SPEED_RPM = 60
@@ -59,10 +58,8 @@ object AppConfig {
     /** 两段压接：慢速压接速度（mm/s），速度越低力过冲越小 */
     const val CREEP_SPEED_MM_PER_SEC = 0.40
 
-    /** 压接过程中测力轮询间隔（ms） */
-    const val FORCE_POLL_MS = 150L
-    /** 慢速压接阶段测力采样周期（ms） */
-    const val CREEP_POLL_MS = 300L
+    /** 测力统一采集周期（ms）：待机、手动、测试各阶段共用此值 */
+    const val FORCE_SAMPLE_MS = 100L
     /** 回升（复位）速度 mm/s：不做慢速回升 */
     const val RETURN_SPEED_MM_PER_SEC = 10.0
 
@@ -71,7 +68,8 @@ object AppConfig {
 
     const val MOVE_TIMEOUT_MS = 15_000L
     const val HOMING_TIMEOUT_MS = 20_000L
-    const val POLL_INTERVAL_MS = 500L
+    /** 空闲时步进/电阻数据刷新周期（ms）；测力由 FORCE_SAMPLE_MS 单独统一采集 */
+    const val SLOW_POLL_INTERVAL_MS = 500L
 
     const val FORCE_TOLERANCE_KG = 0.05
     const val RESISTANCE_MIN_OHM = 10.0
